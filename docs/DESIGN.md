@@ -1,0 +1,153 @@
+# JustLateJoin for R.E.P.O.: design
+
+Host-only by default: vanilla clients can join a modded host from the truck, the shop or a level in progress. The optional client fixes (`[ClientFix]`) only make joining smoother for a joiner who also runs the mod.
+
+The source of truth for *what* to fix is the issue checklist, `notes/checklist.md` in the scratchpad. The IDs below (G1, S0b, P6, W1, ...) refer to it.
+
+## Scenes
+
+| Scene | Policy |
+|---|---|
+| Lobby menu | Vanilla already supports joining; we only publish the passive server-list room tag (`jlj`) so modded joiners know a "game closed" here is worth retrying. The room must be closed through the persistent path (G2). |
+| Truck (`RunIsLobby`), Shop, Level | Joinable once the host is generated and in `Main`, plus `ReopenDelaySeconds` (D1). Each can be turned off in config. |
+| Generation, level-change transition, Reload, arena, game over, outro, all dead, all extracted | Closed. Barrier relaxers handle the race where a join lands during an async close. |
+| Main menu, tutorial, splash, recording | No room exists, so nothing to do. |
+
+## Joiner lifecycle (host)
+
+The joiner lifecycle lives in `JoinTracker` (`src/Core/JoinTracker.cs`). An entry exists from `OnPlayerEnteredRoom` (outside the lobby menu) until the joiner reaches `Joined` or leaves.
+
+Phases come from the joiner's own vanilla messages:
+
+1. `Entered`
+2. `InScene` (`NetworkManager.PlayerSpawnedRPC`)
+3. `ModulesReady`
+4. `Generated` (first own `PlayerHealth.UpdateHealthRPC`, or `LevelGenerator.PlayerSpawnedRPC`)
+5. `Joined` (`UpdateMyPlayerVoiceChat`)
+
+Each phase has a timeout. When one expires, the entry is marked `Excluded`, and optionally the joiner is kicked. One exception: if a timed-out joiner holds the host's level start and never sent `ModulesReady` in that level, it is kicked even with `Exclude`. Every client's generation waits for that message, and nobody else can send it.
+
+Generated and Joined stage keys include `JoinEntry.Attempt`. A second `NetworkManager.PlayerSpawnedRPC` in the same level (a stale signal from the joiner's previous scene) bumps it, so the real catch-up still runs.
+
+### Patches that split vanilla sends (host only, exactly vanilla when nobody is held back)
+
+- `ExtractionPoint.StateSet` (transpiler, item 8): pending joiners get no live `StateSetRPC`; World.Extraction (220) replays in order.
+- `ClownTrap.TouchNose` (item 11): pending joiners get no touches; Generated 772 replays exactly the touches the host applied.
+- `BreakableFloor.StateSet` (item 17): joiners still before Generated get no floor states; World.Gimmicks (630) replays them.
+- `PhotonNetwork.SendSerializeViewBatch` (`[LatePatch]`, item 9): during a fog tour only, the host avatar's entry is withheld from the touring joiner.
+- `RunManager.ChangeLevel` postfix (item 1): one buffered `ReceiveSyncData` (run stats and purchases) per level, so cached level objects read correct stats.
+
+## Mod channel
+
+`ModChannel` (`src/Core/ModChannel.cs`) carries host-to-joiner data that no vanilla RPC can. Kinds: explored rooms, prop switches, dead voices, gimmick states, wrecked vehicles. It is one raw event, code 197, with a magic tag. Vanilla clients have no handler for it and ignore it. A modded client only accepts it from the master.
+
+- `JoinTracker.IsPending(Player|PlayerAvatar)`: barriers and the all-dead check must ignore these players.
+- `JoinTracker.AnyJoinerLoading`: the gate keeps the room closed while this is true (when `OneJoinerAtATime` is on).
+- `JoinTracker.AnyUnreported`: a joiner has not sent `ModulesReadyRPC` in this level. The gate always stays closed on it (item 6 B): a new joiner's `Generate` would wait for it.
+- `JoinTracker.NewLevel`: a new level scene has started. Reset per-level state here. This fires on every machine.
+- `JoinTracker.LateArrivalTime(actor, out t)`: when an actor arrived late in this level.
+- `JoinTracker.HostSteady()`: the host is generated, in `Main`, and not restarting.
+
+## Catch-up (host)
+
+`CatchUpRunner` (`src/Core/CatchUp.cs`) runs every `ICatchUpStep` in the assembly. The runner finds the steps by reflection.
+
+Each step has a `Stage`, which decides when it runs:
+- `InScene`: right away.
+- `Generated`: 1 s after that phase.
+- `Joined`: when the joiner has joined.
+
+Steps run once per joiner per level, ordered by `Order`. The runner checks that the target is still valid before every message.
+
+`Build(JoinEntry e)` is an iterator that yields one `Action` per network message. Inside each action, read live state and send with:
+- `Net.Rpc(view|component, "Method", e.Player, args...)`
+- `Net.RpcAsOwner(view, "Method", e.Player, args...)`, for receivers that check `OwnerOnlyRPC`
+
+`Net.*` never broadcasts, except the deliberate vanilla-joiner helpers (`RpcBufferedOthers`, `TargetedFanout`; see "Vanilla joiners"). Check `e.SkipModuleReplay` before replaying modules.
+
+### Order of steps
+
+| Stage | Order | Step |
+|---|---|---|
+| InScene | 0–99 | UpdateLevelRPC (S0c) |
+| InScene | 100–199 | Stats (E1); 150 tumble launch refresh (item 21) |
+| InScene | 200–299 | Steam lobby (G6) |
+| InScene | 300–399 | Modules (W1) |
+| InScene | 400 | NavMesh (W2) |
+| InScene | 450 | Volumes (W3) |
+| InScene | 460 | Wrecked vehicle rebuild: targeted 204 + 202 (item 12, `Vanilla.VehicleRebuild`) |
+| InScene | 500 | Child destroys (W4) |
+| InScene | 850 | Joiner's own health, early (item 4) |
+| InScene | 900 | Loading-animation release (P6); the host avatar's flag is owned by `HostHold` when work is registered |
+| Generated | 90 | The joiner's own max health and health (audit [6]/[9]) |
+| Generated | 100–199 | Players (§4), held objects, death heads and their cosmetics |
+| Generated | 200 | Round and extraction |
+| Generated | 300 | Valuables |
+| Generated | 400 | Enemies |
+| Generated | 500 | Items and doors |
+| Generated | 600 | Shop and truck |
+| Generated | 625 | Walkie-talkie occupants (voice) |
+| Generated | 700–735 | Sticky states (§11), Birthday Boy balloons |
+| Generated | 740–745 | Enemy registration with existing players, enemy sub-states |
+| Generated | 351 | Popped blender pre-roll behind the hold (item 13) |
+| Generated | 605 | Charging-station bar (item 1) |
+| Generated | 772 | Clown catch-up replays (item 11) |
+| Generated | 845 | Fog tour of the host avatar behind the hold (item 9) |
+| Generated | 9000 | Rejoiner grab upgrades (item 15) |
+| Generated | 10000 | `Hold.StageEnd`: lets `HostHold` release |
+| Generated | 750–769 | Valuable and item states (blender, zero-grav, vehicles, box messages) |
+| Generated | 770–780 | Traps, clowns, shop props, level gimmicks |
+| Generated | 790 | Sticky sequences |
+| Generated | 800 | Vanilla snapshots (W19) |
+| Generated | 850 | Explored map rooms (W16, modded joiners only, through `ModChannel`) |
+| Generated | 860 | Prop-switch decor (W3, exact for modded joiners, through `ModChannel`) |
+| Generated | 999 | `ResetPhotonViewsOnSerialize` (W15) |
+| Generated | 10000 | `HostHold` stage end (every step had its chance to `Acquire`) |
+| Joined | 100 | Keep a player who died this level dead on rejoin (E6, `Spawn.RejoinKeepsDeath`) |
+
+## Vanilla joiners (host-only)
+
+The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod what `src/Client/*` and `ModChannel` give a modded one, using only what Photon carries. Every fix has its own switch in the `Vanilla` config section (`Cfg.StatsCache`, `Cfg.FogTour`, ...).
+
+**`HostHold`** (`src/Host/Barriers/HostHold.cs`, S2) keeps a vanilla joiner behind its loading screen while catch-up runs that would look odd in plain sight. In a level, shop or arena the joiner leaves loading only once every avatar has `levelAnimationCompleted`. For a joiner that entered after the host's own animation (`JoinEntry.HostFlagAtEntry`), the host avatar's flag comes only from `LoadingReleaseStep`. That step asks `HostHold.TryTake(e)`, and HostHold then sends it later under the same `P6:{level}:{viewID}` Once key.
+- Features register `HostHold.Interest(name, e => mayHaveWork)` from their step's constructor. When no interest answers true, or `Cfg.HoldLoadingScreen` is off, P6 goes out exactly as before.
+- A Generated step calls `Acquire(e, what)`, which returns a token (null = not held). It waits while `ProofPending(e)`, works only if `Proven(e)` (the joiner's own `LoadingLevelAnimationCompletedRPC` arrived, so the animated screen is really up; with `skipLoadingUI` it never is), then calls `Done(token, settleSeconds)`.
+- `Tick` (from `JoinTracker.Update`) releases once the Generated stage has ended (`Hold.StageEnd`, Order 10000), every token is done and settled, and 1 s has passed since the last death replay. It always releases at `GeneratedAt + Cfg.HoldMaxSeconds`: the joiner's "Press Back to exit" prompt appears about 15 s after Generated. It releases at once on exclude, a new `Attempt`, Joined, the host leaving Main, or a restart. It drops the hold on leave or level change.
+- `Holding(e)` is true while the host avatar's P6 is still held. The loading watchdog skips a held joiner.
+
+**Join tracker additions**
+- Loading watchdog (`Cfg.LoadingWatchdog`, item 5) is for a joiner still pending 6 s after its own loading animation, or 20 s after Generated without one. In Main it re-sends P6 for every avatar the host has flagged, at most 2 rounds, 10 s apart. The host avatar gets a plain RPC; other avatars get it through a lend, only if they are `LendSafe` and not pending. It reads and spends no Once key.
+- Blocker kick (`Cfg.KickBlockingJoiner`, item 6 A) handles an excluded joiner that was in the room for this level's `Generate` but is not in the host's `ModulesReadyPlayerList` after the host passed that barrier. It is kicked after `Cfg.BlockingGraceSeconds` under the `held:{level}` key shared with `ReleaseHeldStart`.
+
+**Net helpers (`src/Core/Net.cs`)**
+- `RpcBufferedOthers(pv, method, args)` and `RemoveHostBuffered(viewId, method)`: buffered broadcast, and removal of the host's own cached copies.
+- `TargetedFanout(pv, method, withhold, args)` replaces one host `RpcTarget.All`. It sends targeted to every remote player that `withhold` does not hold back, then runs the local half through `pv.RPC(method, LocalPlayer, args)`. It only works on views in group 0. It returns false only before anything was sent, and the caller then runs the original. After the first send it never falls back.
+
+**Policy exceptions.** Each one is used only behind its own `Cfg.Vanilla` switch, so turning the switch off keeps the strict rules below.
+1. Buffered broadcasts of existing RPCs through `Net.RpcBufferedOthers`. They must be idempotent for players already in the room. Key 9 makes the per-level wipe remove them.
+2. Targeted raw events 202 (instantiate) and 204 (destroy) to one joiner, on existing views and prefabs. They are never cached. Never send 207.
+3. `[LatePatch]` patches on PUN internals (`PhotonNetwork.SendSerializeViewBatch`, `SendInstantiate`, `AllocateViewID`).
+
+## Rules for every patch
+
+- One patch class per target. Every class is applied separately in its own try/catch (`Plugin.PatchPass`), so a broken target only switches off that one fix.
+- Anything that targets `Photon.Pun` types gets `[LatePatch]`. Client-side fixes get `[ClientFix]`.
+- Host logic must first check `Net.IsHost`. Client fixes must be harmless on the host and in vanilla flow; gate them to the late-join case where possible.
+- Defer to other mods through a static `bool Prepare()` that returns false. For example, enemy registration and the extraction guard both defer when `Compat.FixesPlus` is set.
+- Acting prefixes read `__runOriginal`. Use `[HarmonyWrapSafe]` only on void postfixes. Never transpile `MenuPlayerListed.Update` or `MenuPageEsc.PlayerGainSlidersUpdate` (MorePlayerList). Never `return false` from `RunManager.ChangeLevel` (LostValuables).
+- Never write `Room.IsOpen` directly; call `PhotonNetwork.SetRoomOpen` only on transitions. Never write `MaxPlayers`.
+- Talk to vanilla clients only through existing `[PunRPC]` methods on existing views. No new RPC methods, and no custom events unless it is client-to-client between modded machines (event code < 200, magic tag).
+- Private game members are directly accessible: `Assembly-CSharp` and `PhotonUnityNetworking` are publicized at compile time. Every RPC argument list must match this build's signature exactly (count and types, `PhotonMessageInfo` excluded). Mirror the game's own send site for that RPC: pass the same types it passes (for an enum parameter, the enum value, as the game does).
+- Nothing may throw out of a patch into game code.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/Core/` | Plugin infrastructure (owned by the integrator) |
+| `src/Host/Gate/` | Joinability (G*) and the Steam lobby |
+| `src/Host/Cache/` | Per-level cache wipe and destroy-cache hygiene (S0b, W4) |
+| `src/Host/Barriers/` | Vanilla wait-for-everyone relaxers (R1–R4, P7) |
+| `src/Host/Spawn/` | Avatar spawn and registration (P1–P4, P13, W10, X16) |
+| `src/Host/Steps/` | Catch-up steps |
+| `src/Client/` | Optional joiner-side fixes |

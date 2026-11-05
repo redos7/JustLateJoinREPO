@@ -1,0 +1,146 @@
+using BepInEx.Configuration;
+using UnityEngine;
+
+namespace LateJoin.Core
+{
+    public enum SpawnLocation
+    {
+        Truck,
+        NearHost,
+    }
+
+    public enum TimeoutAction
+    {
+        /// <summary>Stop waiting for the joiner (barriers ignore them) but keep them in the room.</summary>
+        Exclude,
+        /// <summary>Exclude and kick them with the game's own kick event.</summary>
+        Kick,
+    }
+
+    internal static class Cfg
+    {
+        internal static ConfigEntry<bool> Enabled;
+
+        internal static ConfigEntry<bool> AllowInTruck;
+        internal static ConfigEntry<bool> AllowInShop;
+        internal static ConfigEntry<bool> AllowInLevel;
+        internal static ConfigEntry<bool> CloseWhenAllExtracted;
+        internal static ConfigEntry<bool> CloseWhenAllDead;
+        internal static ConfigEntry<bool> OneJoinerAtATime;
+        internal static ConfigEntry<float> ReopenDelaySeconds;
+        internal static ConfigEntry<KeyCode> LockToggleKey;
+        internal static ConfigEntry<bool> KickBlockingJoiner;
+        internal static ConfigEntry<float> BlockingGraceSeconds;
+
+        internal static ConfigEntry<SpawnLocation> Spawn;
+        internal static ConfigEntry<bool> RejoinKeepsDeath;
+
+        internal static ConfigEntry<int> RpcsPerFrame;
+        internal static ConfigEntry<float> InSceneTimeout;
+        internal static ConfigEntry<float> GeneratedTimeout;
+        internal static ConfigEntry<float> JoinedTimeout;
+        internal static ConfigEntry<TimeoutAction> OnTimeout;
+
+        // Host-side catch-up for late joiners WITHOUT the mod (docs/vanilla-sync-research.md; item numbers in brackets).
+        internal static ConfigEntry<bool> HoldLoadingScreen;
+        internal static ConfigEntry<float> HoldMaxSeconds;
+        internal static ConfigEntry<bool> StatsCache;
+        internal static ConfigEntry<bool> BroomBreak;
+        internal static ConfigEntry<bool> HeadCosmeticsCache;
+        internal static ConfigEntry<bool> HeadSetupRepair;
+        internal static ConfigEntry<bool> ClownFanout;
+        internal static ConfigEntry<bool> FloorWithhold;
+        internal static ConfigEntry<bool> ExtractionReplay;
+        internal static ConfigEntry<bool> FogTour;
+        internal static ConfigEntry<bool> VehicleRebuild;
+        internal static ConfigEntry<bool> BlenderPop;
+        internal static ConfigEntry<bool> GrabUpgrades;
+        internal static ConfigEntry<bool> EnemyTargetCache;
+        internal static ConfigEntry<bool> TumbleRefresh;
+        internal static ConfigEntry<bool> LoadingWatchdog;
+
+        internal static ConfigEntry<bool> ClientFixes;
+        internal static ConfigEntry<bool> Verbose;
+
+        internal static void Bind(ConfigFile c)
+        {
+            Enabled = c.Bind("General", "Enabled", true,
+                "Turn the mod off completely (restart required).");
+
+            AllowInTruck = c.Bind("Join", "AllowInTruck", true,
+                "Host: keep the game joinable in the truck between levels.");
+            AllowInShop = c.Bind("Join", "AllowInShop", true,
+                "Host: keep the game joinable in the shop.");
+            AllowInLevel = c.Bind("Join", "AllowInLevel", true,
+                "Host: keep the game joinable during a level in progress.");
+            CloseWhenAllExtracted = c.Bind("Join", "CloseWhenAllExtracted", true,
+                "Host: close the game once every extraction point is done (the level is about to end).");
+            CloseWhenAllDead = c.Bind("Join", "CloseWhenAllDead", true,
+                "Host: close the game while everybody is dead, so a joiner cannot cancel the game over.");
+            OneJoinerAtATime = c.Bind("Join", "OneJoinerAtATime", true,
+                "Host: close the game while a joiner is still loading, then reopen. Stops one slow joiner from stalling another. A joiner that has not built its level yet keeps the game closed even when this is off.");
+            ReopenDelaySeconds = c.Bind("Join", "ReopenDelaySeconds", 3f,
+                "Host: seconds to wait after a level is fully generated before it becomes joinable.");
+            LockToggleKey = c.Bind("Join", "LockToggleKey", KeyCode.None,
+                "Host: key that locks/unlocks late joining for the current run. None = no key.");
+            KickBlockingJoiner = c.Bind("Join", "KickBlockingJoiner", true,
+                "Host: kick a timed-out joiner that never reported its level modules while it still holds every other player's level setup (they would play without fog and music).");
+            BlockingGraceSeconds = c.Bind("Join", "BlockingGraceSeconds", 25f,
+                "Host: seconds such a blocking joiner gets after its timeout before KickBlockingJoiner removes it.");
+
+            Spawn = c.Bind("Spawn", "SpawnLocation", SpawnLocation.Truck,
+                "Host: where a late joiner appears. Truck = the level's normal spawn points. NearHost = next to the host.");
+            RejoinKeepsDeath = c.Bind("Spawn", "RejoinKeepsDeath", true,
+                "Host: a player who died in this level and rejoins it stays dead (spectating), as if they had never left. Off = they come back alive.");
+
+            RpcsPerFrame = c.Bind("Advanced", "RpcsPerFrame", 8,
+                "Host: catch-up messages sent to a joiner per frame. Lower it if the host hitches when someone joins.");
+            InSceneTimeout = c.Bind("Advanced", "InSceneTimeoutSeconds", 120f,
+                "Host: seconds a joiner may take to load the scene before the timeout action.");
+            GeneratedTimeout = c.Bind("Advanced", "GeneratedTimeoutSeconds", 120f,
+                "Host: seconds a joiner may take to build the level after loading the scene.");
+            JoinedTimeout = c.Bind("Advanced", "JoinedTimeoutSeconds", 60f,
+                "Host: seconds a joiner may take to finish joining after the level is built.");
+            OnTimeout = c.Bind("Advanced", "TimeoutAction", TimeoutAction.Exclude,
+                "Host: Exclude = stop waiting for a stuck joiner. Kick = also kick them.");
+
+            HoldLoadingScreen = c.Bind("Vanilla", "HoldLoadingScreen", true,
+                "Host: hold a vanilla joiner's loading screen while catch-up that would look odd runs; up to HoldMaxSeconds longer.");
+            HoldMaxSeconds = c.Bind("Vanilla", "HoldMaxSeconds", 10f,
+                "Host: most seconds a vanilla joiner's loading screen is held after its level is built. Keep it under 15 (the game offers 'Press Back to exit' after that).");
+            StatsCache = c.Bind("Vanilla", "StatsCache", true,
+                "Host: cache the level-start stats for joiners, so their charging-station crystals and charge bar are right.");
+            BroomBreak = c.Bind("Vanilla", "BroomBreak", true,
+                "Host: show a vanilla joiner the wizard broom of a box that was already broken open.");
+            HeadCosmeticsCache = c.Bind("Vanilla", "HeadCosmeticsCache", true,
+                "Host: cache other players' death-head cosmetics for joiners.");
+            HeadSetupRepair = c.Bind("Vanilla", "HeadSetupRepair", true,
+                "Host: show a dead player to a vanilla joiner as dead (not a standing ghost with a live voice).");
+            ClownFanout = c.Bind("Vanilla", "ClownFanout", true,
+                "Host: keep clown nose-honk counts exact for vanilla joiners (sends the honk to each player separately).");
+            FloorWithhold = c.Bind("Vanilla", "FloorWithhold", true,
+                "Host: hold back breakable-floor breaks from a joiner that is still loading and replay them once it can apply them (no errors, no double break).");
+            ExtractionReplay = c.Bind("Vanilla", "ExtractionReplay", true,
+                "Host: show a vanilla joiner the map floors and tax counter of extraction points that are already done.");
+            FogTour = c.Bind("Vanilla", "FogTour", true,
+                "Host: reveal the already explored map rooms to a vanilla joiner while its loading screen is held.");
+            VehicleRebuild = c.Bind("Vanilla", "VehicleRebuild", true,
+                "Host: show a vanilla joiner a vehicle that is already wrecked as wrecked.");
+            BlenderPop = c.Bind("Vanilla", "BlenderPop", true,
+                "Host: show a vanilla joiner a blender that already popped as popped.");
+            GrabUpgrades = c.Bind("Vanilla", "GrabUpgrades", true,
+                "Host: give a vanilla player who rejoins their own grab strength, throw and range upgrades.");
+            EnemyTargetCache = c.Bind("Vanilla", "EnemyTargetCache", true,
+                "Host: cache enemy target registration so a vanilla joiner's enemies know the players already here.");
+            TumbleRefresh = c.Bind("Vanilla", "TumbleRefresh", true,
+                "Host: refresh other players' tumble launch level for a vanilla joiner (cosmetic).");
+            LoadingWatchdog = c.Bind("Vanilla", "LoadingWatchdog", true,
+                "Host: re-send the other players' 'loading done' messages (at most twice) to a joiner whose loading screen seems stuck.");
+
+            ClientFixes = c.Bind("Client", "Fixes", true,
+                "Fixes that help this machine when it joins someone else's game late (the host does not need them, but they make joining smoother). Restart required.");
+            Verbose = c.Bind("Debug", "VerboseLogging", false,
+                "Log every catch-up step.");
+        }
+    }
+}

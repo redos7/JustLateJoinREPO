@@ -1,0 +1,6 @@
+bin/
+obj/
+*.zip
+package/BepInEx/plugins/*.dll
+.vs/
+*.user

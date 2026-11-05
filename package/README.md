@@ -1,0 +1,107 @@
+# JustLateJoin
+
+Just a simple late join that works. Your friends can join you at any point in a run: in the truck, in the shop, or in a level that is already in progress. Everything is synced for them when they arrive, and every known late-join issue is patched.
+
+Only the host needs the mod. Joiners can run the vanilla game. If a joiner also has the mod installed, a few client-side fixes make their join smoother.
+
+## When can people join?
+
+| Where the host is | Joinable? |
+|---|---|
+| Lobby menu | Yes. This is the vanilla game; the mod stays out of it. |
+| Truck between levels | Yes (`AllowInTruck`) |
+| Shop | Yes (`AllowInShop`) |
+| Level in progress | Yes (`AllowInLevel`) |
+| Level loading or level change | No. The game waits for every player here, so a joiner would stall everyone. The game reopens a few seconds after the new level is up. |
+| Arena, game over, everyone dead, every extraction done | No |
+
+While someone is still loading in, the game stays closed to other joiners (`OneJoinerAtATime`) and reopens once they are through. Your lobby type is respected: a public game shows up in the server list again, while friends-only and private games stay that way. Steam invites and "Join Game" work while the game is open.
+
+A late joiner spawns at the level's normal spawn point (the truck). The `SpawnLocation` setting can place them next to the host instead.
+
+## Install
+
+With a mod manager (r2modman or Gale), just install the mod. BepInEx is required.
+
+To install manually, drop `JustLateJoin.dll` into `BepInEx/plugins`.
+
+Do not run it together with another late-join mod (LateJoinPlus, LateJoinNow, LateJoinSimple, LateJoin by sunwu, and so on). If one is installed, JustLateJoin turns itself off and says so in the log.
+
+## Config
+
+File: `BepInEx/config/redos.justlatejoin.cfg`
+
+**General**
+- `Enabled`: turns the mod off.
+
+**Join** (host)
+- `AllowInTruck`, `AllowInShop`, `AllowInLevel`: where people can join.
+- `CloseWhenAllExtracted`: close once every extraction point is done, because the level is about to end.
+- `CloseWhenAllDead`: close while everyone is dead, so a joiner cannot cancel the game over.
+- `OneJoinerAtATime`: close while a joiner is still loading.
+- `ReopenDelaySeconds`: how long to wait after a level is up before it becomes joinable.
+- `LockToggleKey`: a key that locks or unlocks late joining for the current run. The default `None` means no key.
+
+**Spawn** (host)
+- `SpawnLocation`: `Truck` (the default) or `NearHost`.
+
+**Advanced** (host)
+- `RpcsPerFrame`: how many catch-up messages are sent per frame. Lower it if the host hitches when someone joins.
+- `InSceneTimeoutSeconds`, `GeneratedTimeoutSeconds`, `JoinedTimeoutSeconds`: how long a joiner may take at each stage of loading.
+- `TimeoutAction`: `Exclude` stops waiting for a stuck joiner and lets everyone else carry on. `Kick` also kicks them.
+- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a timed-out joiner that keeps every other player's level setup from finishing (no fog or music for them) after this many seconds.
+
+**Vanilla** (host; catch-up for joiners who do NOT have the mod)
+- `HoldLoadingScreen`, `HoldMaxSeconds`: keep a vanilla joiner's loading screen up (10 s by default, never more than 13 s) while the catch-up below runs out of sight.
+- One switch per catch-up, all on by default, so you can turn any one off if it misbehaves:
+
+  | Switch | What it catches up |
+  |---|---|
+  | `StatsCache` | Charging-station crystals |
+  | `FogTour` | Explored map rooms |
+  | `ExtractionReplay` | Used extraction points |
+  | `VehicleRebuild` | Wrecked vehicles |
+  | `BlenderPop` | Popped blenders |
+  | `BroomBreak` | Triggered wizard brooms |
+  | `ClownFanout` | Clown trap count |
+  | `FloorWithhold` | Breakable floors |
+  | `HeadCosmeticsCache`, `HeadSetupRepair` | Death heads and dead players |
+  | `GrabUpgrades` | Grab upgrades for rejoiners |
+  | `TumbleRefresh` | Tumble sound |
+  | `EnemyTargetCache` | Enemy tracking |
+  | `LoadingWatchdog` | Re-releasing a stuck loading screen |
+
+**Client**
+- `Fixes`: fixes that help when this machine joins someone else's game late. These include the loading screen, grab strength, the hotbar, name tags, the results screen, and retrying a join that hit a briefly closed game.
+
+**Debug**
+- `VerboseLogging`: log every catch-up message.
+
+## Works with
+
+- **REPO_Fixes+**: where Fixes+ already fixes something (enemy tracking of new players, the extraction softlock, server-list join retry, teardown errors), JustLateJoin leaves it to Fixes+. It still fixes those itself if you turn that fix off in the Fixes+ config.
+- **SharePermissions**: the "who can join" setting is respected during a run as well. `Nobody` keeps the game closed, and friends or invites only keep it out of the server list.
+- **SharedUpgradesPlus**: JustLateJoin only syncs the run's stats. Handing out shared upgrades stays with SharedUpgradesPlus.
+- **More-player mods**: the room's player limit is never touched.
+- **JoinPlayerAudit**: the lobby menu, where the audit works, is left alone.
+
+## Known limits
+
+- **Vanilla joiners get almost everything, from the host alone.** This includes:
+  - the explored map;
+  - used extraction points;
+  - charging-station crystals;
+  - wrecked vehicles, popped blenders and triggered brooms;
+  - dead players who look and sound dead;
+  - the exact clown-trap count.
+
+  To do this, the host keeps a vanilla joiner on its loading screen a few seconds longer (`HoldMaxSeconds`, at most 13 s) while it puts things in place. A few details still need the mod on the joiner's side:
+  - the exact decor on shelves where a valuable was destroyed;
+  - the money left inside a popped blender;
+  - name tags that were still empty when first drawn;
+  - the results-screen latch;
+  - hotbar registration.
+- A few short cosmetic animations (grab beams, talking) show only once those players next use them.
+- Joining in the middle of a cosmetic-box extraction means that joiner does not get that box's token. The game would otherwise kick them at the results screen.
+- If the host uses modded items or levels (REPOLib content), joiners need the same content mods, exactly as when joining in the lobby.
+- If the host leaves, the session ends for everyone, as in vanilla.
