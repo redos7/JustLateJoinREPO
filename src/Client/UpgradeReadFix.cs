@@ -15,12 +15,11 @@ namespace LateJoin.Client
     // moved to the base captured at Start plus the levels, the way the RightAway helpers move them. Only gaps of whole
     // upgrade steps are corrected, so another mod's own change to these fields is left alone. When nothing landed early
     // and the stats were in time, that is exactly what vanilla computed.
+    // Audit [15]: the wait is ClientState.StatsWait (30 s on a LateJoin host, 3 s on a host that never pushes the stats).
     [ClientFix]
     [HarmonyPatch(typeof(PlayerController), "LateStart")]
     internal static class ControllerUpgradeRead
     {
-        private const float MaxWait = 30f;
-
         [HarmonyPostfix]
         private static void Postfix(PlayerController __instance, ref IEnumerator __result)
         {
@@ -37,8 +36,8 @@ namespace LateJoin.Client
             while (original.MoveNext()) yield return original.Current;
             // Audit 29 (review): wait after the original, not before, so the speed/gravity originals are set on time.
             bool waited = false;
-            float until = Time.realtimeSinceStartup + MaxWait;
-            while (ClientState.MaybeLate && !ClientState.StatsReceived && Time.realtimeSinceStartup < until)
+            float since = Time.realtimeSinceStartup;
+            while (ClientState.MaybeLate && !ClientState.StatsReceived && Time.realtimeSinceStartup < since + ClientState.StatsWait)
             {
                 waited = true;
                 yield return new WaitForSeconds(0.2f);

@@ -31,6 +31,7 @@ namespace LateJoin.Core
         internal static ConfigEntry<KeyCode> LockToggleKey;
         internal static ConfigEntry<bool> KickBlockingJoiner;
         internal static ConfigEntry<float> BlockingGraceSeconds;
+        internal static ConfigEntry<bool> EarlyStartRelease;
 
         internal static ConfigEntry<SpawnLocation> Spawn;
         internal static ConfigEntry<bool> RejoinKeepsDeath;
@@ -61,6 +62,16 @@ namespace LateJoin.Core
 
         internal static ConfigEntry<bool> ClientFixes;
         internal static ConfigEntry<bool> Verbose;
+        internal static ConfigEntry<bool> IgnorePendingInArenaAndTruck;
+        internal static ConfigEntry<bool> JoinDiagnostics;
+        internal static ConfigEntry<bool> JoinRecordFile;
+        internal static ConfigEntry<bool> DropStreakNotice;
+
+        /// <summary>
+        /// Audit [2]/[4]: BlockingGraceSeconds as used. Capped so other clients stay under vanilla's 25 s "stuck in loading"
+        /// prompt even with an older config that still holds the former default of 25.
+        /// </summary>
+        internal static float BlockingGrace => Mathf.Clamp(BlockingGraceSeconds.Value, 0f, 12f);
 
         internal static void Bind(ConfigFile c)
         {
@@ -84,9 +95,11 @@ namespace LateJoin.Core
             LockToggleKey = c.Bind("Join", "LockToggleKey", KeyCode.None,
                 "Host: key that locks/unlocks late joining for the current run. None = no key.");
             KickBlockingJoiner = c.Bind("Join", "KickBlockingJoiner", true,
-                "Host: kick a timed-out joiner that never reported its level modules while it still holds every other player's level setup (they would play without fog and music).");
-            BlockingGraceSeconds = c.Bind("Join", "BlockingGraceSeconds", 25f,
-                "Host: seconds such a blocking joiner gets after its timeout before KickBlockingJoiner removes it.");
+                "Host: kick a joiner that never reported its level modules while it alone holds other players' level setup (their loading screen, or fog and music), or once it timed out without building the level (it keeps the game closed and would stall the next level).");
+            BlockingGraceSeconds = c.Bind("Join", "BlockingGraceSeconds", 8f,
+                "Host: seconds a joiner may hold the other players' level setup on its own before KickBlockingJoiner removes it (at most 12). A joiner whose scene never came up in this level is kicked 18-21 s into the others' loading (vanilla offers 'Press Back to exit' at 25 s); one that is still building the level, or only holds their fog and music, is kicked only after it timed out.");
+            EarlyStartRelease = c.Bind("Join", "EarlyStartRelease", true,
+                "Host: when only a loading joiner's avatar keeps everyone on the level-start loading screen, mark its loading as done after a few seconds (vanilla offers 'Press Back to exit' 15 s in). Off = only after the joiner timed out.");
 
             Spawn = c.Bind("Spawn", "SpawnLocation", SpawnLocation.Truck,
                 "Host: where a late joiner appears. Truck = the level's normal spawn points. NearHost = next to the host.");
@@ -107,7 +120,7 @@ namespace LateJoin.Core
             HoldLoadingScreen = c.Bind("Vanilla", "HoldLoadingScreen", true,
                 "Host: hold a vanilla joiner's loading screen while catch-up that would look odd runs; up to HoldMaxSeconds longer.");
             HoldMaxSeconds = c.Bind("Vanilla", "HoldMaxSeconds", 10f,
-                "Host: most seconds a vanilla joiner's loading screen is held after its level is built. Keep it under 15 (the game offers 'Press Back to exit' after that).");
+                "Host: most seconds a vanilla joiner's loading screen is held after its level is built. Capped at 11 s minus the round trip (the game offers 'Press Back to exit' 15 s after that).");
             StatsCache = c.Bind("Vanilla", "StatsCache", true,
                 "Host: cache the level-start stats for joiners, so their charging-station crystals and charge bar are right.");
             BroomBreak = c.Bind("Vanilla", "BroomBreak", true,
@@ -139,8 +152,16 @@ namespace LateJoin.Core
 
             ClientFixes = c.Bind("Client", "Fixes", true,
                 "Fixes that help this machine when it joins someone else's game late (the host does not need them, but they make joining smoother). Restart required.");
+            IgnorePendingInArenaAndTruck = c.Bind("Advanced", "IgnorePendingInArenaAndTruck", true,
+                "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out.");
             Verbose = c.Bind("Debug", "VerboseLogging", false,
                 "Log every catch-up step.");
+            JoinDiagnostics = c.Bind("Debug", "JoinDiagnostics", true,
+                "Host: count what each joiner sends and log one summary line when they leave (time in room, messages received, phases, room state). Restart required for the room-cache tally.");
+            JoinRecordFile = c.Bind("Debug", "JoinRecordFile", true,
+                "Host: also append the join and leave lines to BepInEx/JustLateJoin/joins-YYYYMMDD.log (kept 7 days), so a game restart does not lose them. Needs JoinDiagnostics.");
+            DropStreakNotice = c.Bind("Debug", "DropStreakNotice", true,
+                "Host: show a notice when several new players in a row leave within seconds without sending anything; recreating the lobby usually fixes that room. Needs JoinDiagnostics.");
         }
     }
 }

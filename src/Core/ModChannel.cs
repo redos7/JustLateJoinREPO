@@ -41,7 +41,7 @@ namespace LateJoin.Core
         /// <summary>Called from the late pass, once Photon is safe to touch.</summary>
         internal static void Subscribe()
         {
-            if (_subscribed || Handlers.Count == 0) return;
+            if (_subscribed) return; // the host listens too (modded-joiner hello)
             PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
             _subscribed = true;
         }
@@ -49,11 +49,27 @@ namespace LateJoin.Core
         internal static bool Send(Kind kind, object payload, Player target) =>
             Net.RawEvent(EventCode, new object[] { Magic, (byte)kind, payload }, target);
 
+        /// <summary>Client -> master kind: "I run the mod" (Client/ModdedHello). Not in <see cref="Kind"/>: it never goes host -> client.</summary>
+        internal const byte ClientModdedKind = 64;
+
         private static void OnEvent(EventData ev)
         {
             if (ev == null || ev.Code != EventCode) return;
             try
             {
+                if (PhotonNetwork.IsMasterClient)
+                {
+                    if (ev.CustomData is object[] hello && hello.Length == 3 && hello[0] is string t && t == Magic && hello[1] is byte hk && hk == ClientModdedKind)
+                    {
+                        var e = JoinTracker.Get(ev.Sender);
+                        if (e != null && !e.Modded)
+                        {
+                            e.Modded = true;
+                            Log.Info($"{e.Name} runs JustLateJoin (client fixes on their side)");
+                        }
+                    }
+                    return;
+                }
                 var master = PhotonNetwork.MasterClient;
                 if (master == null || ev.Sender != master.ActorNumber || PhotonNetwork.IsMasterClient) return;
                 if (!(ev.CustomData is object[] data) || data.Length != 3 || !(data[0] is string tag) || tag != Magic || !(data[1] is byte k)) return;

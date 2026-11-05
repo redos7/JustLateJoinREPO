@@ -49,10 +49,11 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - `RpcsPerFrame`: how many catch-up messages are sent per frame. Lower it if the host hitches when someone joins.
 - `InSceneTimeoutSeconds`, `GeneratedTimeoutSeconds`, `JoinedTimeoutSeconds`: how long a joiner may take at each stage of loading.
 - `TimeoutAction`: `Exclude` stops waiting for a stuck joiner and lets everyone else carry on. `Kick` also kicks them.
-- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a timed-out joiner that keeps every other player's level setup from finishing (no fog or music for them) after this many seconds.
+- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a joiner that keeps every other player's level setup from finishing. One whose game never came up in the new level is kicked before the others' "stuck in loading" prompt; one that is still loading, just slowly, is only kicked after it times out.
+- `IgnorePendingInArenaAndTruck` (in Advanced): the arena result and the truck's departure don't wait for late joiners who are still loading or timed out.
 
 **Vanilla** (host; catch-up for joiners who do NOT have the mod)
-- `HoldLoadingScreen`, `HoldMaxSeconds`: keep a vanilla joiner's loading screen up (10 s by default, never more than 13 s) while the catch-up below runs out of sight.
+- `HoldLoadingScreen`, `HoldMaxSeconds`: keep a vanilla joiner's loading screen up (10 s by default, capped so it always ends before the game's own "stuck in loading" prompt) while the catch-up below runs out of sight.
 - One switch per catch-up, all on by default, so you can turn any one off if it misbehaves:
 
   | Switch | What it catches up |
@@ -95,7 +96,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
   - dead players who look and sound dead;
   - the exact clown-trap count.
 
-  To do this, the host keeps a vanilla joiner on its loading screen a few seconds longer (`HoldMaxSeconds`, at most 13 s) while it puts things in place. A few details still need the mod on the joiner's side:
+  To do this, the host keeps a vanilla joiner on its loading screen a few seconds longer (`HoldMaxSeconds`, always ending before the game's "stuck in loading" prompt) while it puts things in place. A few details still need the mod on the joiner's side:
   - the exact decor on shelves where a valuable was destroyed;
   - the money left inside a popped blender;
   - name tags that were still empty when first drawn;

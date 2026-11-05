@@ -37,11 +37,19 @@ Generated and Joined stage keys include `JoinEntry.Attempt`. A second `NetworkMa
 - `PhotonNetwork.SendSerializeViewBatch` (`[LatePatch]`, item 9): during a fog tour only, the host avatar's entry is withheld from the touring joiner.
 - `RunManager.ChangeLevel` postfix (item 1): one buffered `ReceiveSyncData` (run stats and purchases) per level, so cached level objects read correct stats.
 
-## Mod channel
+### Arena and truck (audit [1][3][6], `Advanced.IgnorePendingInArenaAndTruck`)
 
-`ModChannel` (`src/Core/ModChannel.cs`) carries host-to-joiner data that no vanilla RPC can. Kinds: explored rooms, prop switches, dead voices, gimmick states, wrecked vehicles. It is one raw event, code 197, with a magic tag. Vanilla clients have no handler for it and ignore it. A modded client only accepts it from the master.
+`ArenaPending` and `TruckPending` stop a joiner that cannot play from holding the arena crown, the race result, the all-dead check or the truck's departure. A lone real player is only awarded the crown over an `Excluded` joiner, never over one that is merely loading.
 
-- `JoinTracker.IsPending(Player|PlayerAvatar)`: barriers and the all-dead check must ignore these players.
+### Diagnostics (`JoinDiagnostics`)
+
+Every join, including in the lobby menu, gets a record: events received from the joiner, first and last event, time in room, scene and gate state, room-cache tally. A one-line summary is logged when the player leaves. If three joiners in a row leave within 15 s having sent nothing, the host gets a warning and an in-game notice to recreate the room (the early-drop pattern seen in real logs, not caused by this mod).
+
+
+
+`ModChannel` (`src/Core/ModChannel.cs`) carries host-to-joiner data that no vanilla RPC can. Kinds: explored rooms, prop switches, dead voices, gimmick states, wrecked vehicles. In the other direction, a modded joiner sends the master one hello (kind 64); the host sets `JoinEntry.Modded` and skips the fog tour for it (it gets the rooms over this channel). It is one raw event, code 197, with a magic tag. Vanilla clients have no handler for it and ignore it. A modded client only accepts it from the master.
+
+- `JoinTracker.IsPending(Player|PlayerAvatar)`: the joiner has an entry. Outcome checks (all-dead, arena crown/race, truck departure) use `Pending.CannotPlay` instead: pending **and** not provably in Main (not Generated, avatar still loading, or its loading flag only lent by the host / timed out without its own loading-done RPC). A pending joiner that is playing counts like anyone else.
 - `JoinTracker.AnyJoinerLoading`: the gate keeps the room closed while this is true (when `OneJoinerAtATime` is on).
 - `JoinTracker.AnyUnreported`: a joiner has not sent `ModulesReadyRPC` in this level. The gate always stays closed on it (item 6 B): a new joiner's `Generate` would wait for it.
 - `JoinTracker.NewLevel`: a new level scene has started. Reset per-level state here. This fires on every machine.
@@ -73,12 +81,12 @@ Steps run once per joiner per level, ordered by `Order`. The runner checks that 
 | InScene | 100–199 | Stats (E1); 150 tumble launch refresh (item 21) |
 | InScene | 200–299 | Steam lobby (G6) |
 | InScene | 300–399 | Modules (W1) |
-| InScene | 400 | NavMesh (W2) |
 | InScene | 450 | Volumes (W3) |
 | InScene | 460 | Wrecked vehicle rebuild: targeted 204 + 202 (item 12, `Vanilla.VehicleRebuild`) |
 | InScene | 500 | Child destroys (W4) |
 | InScene | 850 | Joiner's own health, early (item 4) |
 | InScene | 900 | Loading-animation release (P6); the host avatar's flag is owned by `HostHold` when work is registered |
+| Generated | 50 | NavMesh (W2, after the joiner is out of Load: audit [11]) |
 | Generated | 90 | The joiner's own max health and health (audit [6]/[9]) |
 | Generated | 100–199 | Players (§4), held objects, death heads and their cosmetics |
 | Generated | 200 | Round and extraction |
@@ -117,7 +125,7 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 
 **Join tracker additions**
 - Loading watchdog (`Cfg.LoadingWatchdog`, item 5) is for a joiner still pending 6 s after its own loading animation, or 20 s after Generated without one. In Main it re-sends P6 for every avatar the host has flagged, at most 2 rounds, 10 s apart. The host avatar gets a plain RPC; other avatars get it through a lend, only if they are `LendSafe` and not pending. It reads and spends no Once key.
-- Blocker kick (`Cfg.KickBlockingJoiner`, item 6 A) handles an excluded joiner that was in the room for this level's `Generate` but is not in the host's `ModulesReadyPlayerList` after the host passed that barrier. It is kicked after `Cfg.BlockingGraceSeconds` under the `held:{level}` key shared with `ReleaseHeldStart`.
+- Blocker kick (`Cfg.KickBlockingJoiner`, item 6 A, audit [2][4][5]): a joiner that keeps the other clients' level setup (`ModulesReadyPlayerList`) from finishing. A carried-over or before-Generated joiner whose scene never came up in this level is kicked 18-21 s into the waiters' loading, before vanilla's 25 s prompt; one whose scene is up (still building) or that only holds fog/music is kicked only after a phase timeout (`Excluded`) plus `BlockingGraceSeconds` (0-12, default 8). The ChangeLevel kick needs a timeout in the current level (`ExcludedLevel`).
 
 **Net helpers (`src/Core/Net.cs`)**
 - `RpcBufferedOthers(pv, method, args)` and `RemoveHostBuffered(viewId, method)`: buffered broadcast, and removal of the host's own cached copies.

@@ -27,8 +27,10 @@ namespace LateJoin.Host.Gate
         // Never cleared on a gate re-open (item 19): a failed enter leaves the joiner's currentLobby set, and any later copy
         // would make it enter and at once leave (OnLobbyEntered leaves currentLobby first, acs/SteamLobbyManager.cs:179-182).
         private static readonly HashSet<string> Sent = new HashSet<string>();
-        // Steam id -> (lobby id, realtime sent). Covers a rejoin under a new actor number while the first join is in flight.
-        private static readonly Dictionary<ulong, (ulong lobby, float at)> InFlight = new Dictionary<ulong, (ulong, float)>();
+        // Steam id -> (lobby id, realtime sent, actor sent to). Covers a second session of the same Steam id while the first
+        // join is in flight. Audit [18]: only while that actor is still in the room; a quick rejoiner is not blocked by its
+        // own earlier session.
+        private static readonly Dictionary<ulong, (ulong lobby, float at, int actor)> InFlight = new Dictionary<ulong, (ulong, float, int)>();
         private static string _room;
         private static bool _subscribed;
 
@@ -57,8 +59,15 @@ namespace LateJoin.Host.Gate
             ulong lobbyId = lobby.Id;
             if (InFlight.TryGetValue(steamId, out var fl) && fl.lobby == lobbyId && Time.realtimeSinceStartup - fl.at < InFlightSeconds)
             {
-                Log.Debug($"Steam lobby for {p.NickName} ({p.ActorNumber}): a copy sent {Time.realtimeSinceStartup - fl.at:0.0}s ago is still joining");
-                return false;
+                if (fl.actor != p.ActorNumber && Net.PlayerByActor(fl.actor) == null)
+                {
+                    InFlight.Remove(steamId); // audit [18]: the session it went to has left
+                }
+                else
+                {
+                    Log.Debug($"Steam lobby for {p.NickName} ({p.ActorNumber}): a copy sent {Time.realtimeSinceStartup - fl.at:0.0}s ago is still joining");
+                    return false;
+                }
             }
             string id = lobby.Id.ToString();
             string key = id + ":" + p.ActorNumber;
@@ -67,7 +76,7 @@ namespace LateJoin.Host.Gate
             // Same argument as the game's send site: the lobby id as a string.
             if (Net.Rpc(pun.photonView, "JoinSteamLobbyRPC", p, id))
             {
-                InFlight[steamId] = (lobbyId, Time.realtimeSinceStartup);
+                InFlight[steamId] = (lobbyId, Time.realtimeSinceStartup, p.ActorNumber);
                 Log.Info($"sent the Steam lobby to {p.NickName} ({p.ActorNumber}): {why}");
                 return true;
             }

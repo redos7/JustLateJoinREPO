@@ -229,6 +229,7 @@ namespace LateJoin.Core
         {
             if (!IsHost || !InRoom(p) || p.IsLocal) return;
             Log.Warn($"kicking {p.NickName} ({p.ActorNumber}): {why}");
+            JoinDiagnostics.NoteKick(p, why);
             try { NetworkManager.instance?.KickPlayer(p); }
             catch (Exception e) { Log.Warn("kick failed: " + e.Message); }
         }

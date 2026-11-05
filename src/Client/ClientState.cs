@@ -1,4 +1,5 @@
 using System;
+using ExitGames.Client.Photon;
 using HarmonyLib;
 using LateJoin.Core;
 using Photon.Pun;
@@ -29,6 +30,63 @@ namespace LateJoin.Client
         internal static bool StatsReceived { get; private set; }
 
         internal static float SessionStartedAt { get; private set; } = -1f;
+
+        // Audit [15]: only a LateJoin host pushes a targeted ReceiveSyncData to a late joiner (Level.Stats, E1). Vanilla's
+        // SyncAllDictionaries goes to Others, unbuffered, at level change (acs/PunManager.cs:1036-1083), so on any other
+        // host StatsReceived never turns true and the stats-gated waits would run their full length on vanilla defaults.
+        private const float StatsWaitLateJoinHost = 30f;
+        private const float StatsWaitOtherHost = 3f;
+        private static bool _lateJoinHost;
+        private static bool _listening;
+
+        /// <summary>
+        /// Most seconds a stats-gated client wait (charging station, grabber, controller upgrades) holds out for the host's
+        /// stats: 30 s on a host known to run LateJoin, 3 s otherwise. Re-read it while waiting: the proof can show up
+        /// after the wait started.
+        /// </summary>
+        // Trade-off: a LateJoin host is only known by its tags or its mod-channel traffic. A JLJ build older than audit [1]
+        // has no room-list tag, and a public server-list room has no Steam lobby on the joiner, so such a host gets the
+        // 3 s wait unless one of its mod-channel messages arrives first; its stats then land after the reads, as on vanilla.
+        internal static float StatsWait => HostRunsLateJoin() ? StatsWaitLateJoinHost : StatsWaitOtherHost;
+
+        /// <summary>
+        /// The host of this room runs LateJoin: it published the room-list or Steam lobby tag (GateController), or it sent
+        /// us a mod-channel message. Sticky per session once true.
+        /// </summary>
+        internal static bool HostRunsLateJoin()
+        {
+            if (_lateJoinHost) return true;
+            try
+            {
+                var props = PhotonNetwork.CurrentRoom?.CustomProperties;
+                if (props != null && props.ContainsKey(Host.Gate.GateController.RoomListTag)) return _lateJoinHost = true;
+            }
+            catch { /* no room yet */ }
+            if (JoinRetry.HostRunsLateJoin()) return _lateJoinHost = true;
+            return false;
+        }
+
+        // Any mod-channel message from the master proves a LateJoin host, tag or not (same checks as ModChannel.OnEvent).
+        private static void Listen()
+        {
+            if (_listening) return;
+            PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
+            _listening = true;
+        }
+
+        private static void OnEvent(EventData ev)
+        {
+            if (ev == null || ev.Code != ModChannel.EventCode || !_session || _lateJoinHost) return;
+            try
+            {
+                var master = PhotonNetwork.MasterClient;
+                if (master == null || ev.Sender != master.ActorNumber || PhotonNetwork.IsMasterClient) return;
+                if (!(ev.CustomData is object[] data) || data.Length != 3 || !(data[0] is string tag) || tag != ModdedHello.Magic) return;
+                _lateJoinHost = true;
+                Log.Debug("client: the host runs LateJoin (mod channel)");
+            }
+            catch (Exception e) { Log.Debug("client: mod channel check failed: " + e.Message); }
+        }
 
         private static bool IsClient => PhotonNetwork.InRoom && !PhotonNetwork.IsMasterClient;
 
@@ -72,8 +130,10 @@ namespace LateJoin.Client
             _provisionalLate = false;
             _frozenGen = null;
             StatsReceived = false;
+            _lateJoinHost = false;
             SessionStartedAt = Time.realtimeSinceStartup;
             LoadingFallback.Reset();
+            ModdedHello.Reset();
             JoinRetry.OnJoined();
             Log.Debug("client: joined a room as a client; watching for a late join");
         }
@@ -87,14 +147,17 @@ namespace LateJoin.Client
             _late = false;
             _frozenGen = null;
             StatsReceived = false;
+            _lateJoinHost = false;
             SessionStartedAt = -1f;
             LoadingFallback.Reset();
+            ModdedHello.Reset();
             if (wasLate) Log.Info($"client: late-join fixes off ({why})");
         }
 
         internal static void Tick()
         {
             if (!Plugin.LatePassDone) return;
+            Listen();
             var room = PhotonNetwork.InRoom ? PhotonNetwork.CurrentRoom : null;
             if (room != _room)
             {
@@ -124,7 +187,50 @@ namespace LateJoin.Client
                 return;
             }
 
-            if (IsLateJoin) LoadingFallback.Tick();
+            if (!MaybeLate) return;
+            ModdedHello.Tick();
+            if (!IsLateJoin) return;
+            LoadingFallback.Tick();
+        }
+    }
+
+    // Audit [14]: the host cannot tell a modded late joiner from a vanilla one, so it holds our loading screen for the
+    // vanilla-only catch-up (HostHold / fog tour) we do not need (we get the explored rooms over the mod channel).
+    // Tell the master once per scene, as soon as our avatar exists: one raw event on the mod channel's code with the
+    // same magic tag and a client->master kind. Vanilla machines have no handler for the code; a host whose mod channel
+    // only takes master->client messages ignores it (ModChannel.OnEvent drops it on the master). PlayerAvatar.instance is
+    // set in PlayerAvatar.Start, after NetworkManager.Start sent this scene's PlayerSpawnedRPC (same sender, reliable, in
+    // order), which is when the host starts a new Attempt for us, so a per-Attempt flag on the host sees it. Gated on
+    // MaybeLate, not IsLateJoin: the verdict needs the cached UpdateLevelRPC, which can be dispatched long after the host
+    // reached its hold. A host with no join entry for us (we joined normally) ignores it.
+    // Magic and Kind mirror ModChannel's private Magic and its Kind enum (64 is kept clear of it for client->master).
+    internal static class ModdedHello
+    {
+        /// <summary>Same code and magic as <see cref="ModChannel"/>; the kind marks the client->master direction.</summary>
+        internal const byte EventCode = ModChannel.EventCode;
+        internal const string Magic = "JLJ1";
+        internal const byte Kind = ModChannel.ClientModdedKind;
+
+        private static LevelGenerator _sentFor;
+
+        internal static void Reset() => _sentFor = null;
+
+        internal static void Tick()
+        {
+            var lg = LevelGenerator.Instance;
+            if (lg == null || lg == _sentFor) return;
+            var me = PlayerAvatar.instance;
+            if (me == null || me.photonView == null || me.photonView.ViewID == 0 || !me.photonView.IsMine) return;
+            var master = PhotonNetwork.MasterClient;
+            if (master == null || master.IsLocal) return;
+            _sentFor = lg; // one try per scene, sent or not
+            try
+            {
+                var opts = new RaiseEventOptions { Receivers = ReceiverGroup.MasterClient };
+                bool sent = PhotonNetwork.NetworkingClient.OpRaiseEvent(EventCode, new object[] { Magic, Kind, MyPluginInfo.PLUGIN_VERSION }, opts, SendOptions.SendReliable);
+                Log.Debug(sent ? "client: told the host this joiner runs the mod" : "client: could not tell the host this joiner runs the mod");
+            }
+            catch (Exception e) { Log.Debug("client: modded hello failed: " + e.Message); }
         }
     }
 

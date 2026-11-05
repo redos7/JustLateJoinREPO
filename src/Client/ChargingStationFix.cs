@@ -15,12 +15,11 @@ namespace LateJoin.Client
     // station first (Start/StopCharge, SegmentChanged, CrystalBroken) only touch timers, chargeInt and local stats
     // (replaced by the sync) and the still empty crystal list.
     // Accepted side effect: no "Enjoy the ride" truck text for a deferred joiner (MissionText).
+    // Audit [15]: the wait is ClientState.StatsWait (30 s on a LateJoin host, 3 s on a host that never pushes the stats).
     [ClientFix]
     [HarmonyPatch(typeof(ChargingStation), "Start")]
     internal static class ChargingStationDeferStart
     {
-        private const float MaxWait = 30f;
-
         private static ChargingStation _releasing;
 
         [HarmonyPrefix]
@@ -47,8 +46,8 @@ namespace LateJoin.Client
 
         private static IEnumerator Release(ChargingStation cs)
         {
-            float until = Time.realtimeSinceStartup + MaxWait;
-            while (cs != null && ClientState.MaybeLate && !ClientState.StatsReceived && Time.realtimeSinceStartup < until)
+            float since = Time.realtimeSinceStartup;
+            while (cs != null && ClientState.MaybeLate && !ClientState.StatsReceived && Time.realtimeSinceStartup < since + ClientState.StatsWait)
                 yield return new WaitForSeconds(0.2f);
             if (cs == null) yield break;
             _releasing = cs;

@@ -20,7 +20,7 @@ namespace LateJoin.Host.Steps
     ///
     /// Only the host's own avatar is ever toured: its stream is the only one the host can withhold. Nobody else sees anything:
     /// every send is targeted at the joiner, other players get the host's stream unchanged (SerializeSplit). Modded joiners
-    /// are toured too (the host cannot tell them apart) and still get MapExploredStep (850) over the mod channel.
+    /// that sent the hello (JoinEntry.Modded) are skipped; they get MapExploredStep (850) over the mod channel.
     /// Normal games: no joiner entry, no step, no Suppress, so SerializeSplit's prefix stays on its fast path.
     ///
     /// Undo is mandatory and runs from a finally (the runner disposes the iterator when it stops a step), from the joiner's
@@ -100,7 +100,7 @@ namespace LateJoin.Host.Steps
         /// <summary>HostHold interest: asked once when the host avatar's P6 would go out. Cheap, conservative "maybe".</summary>
         internal static bool MayHaveWork(JoinEntry e)
         {
-            if (e == null || Cfg.FogTour == null || !Cfg.FogTour.Value || !Net.IsHost) return false;
+            if (e == null || e.Modded || Cfg.FogTour == null || !Cfg.FogTour.Value || !Net.IsHost) return false; // a modded joiner gets the rooms over ModChannel
             if (!SemiFunc.RunIsLevel() || !SerializeSplit.Ok || !ExtractionTourGuard.Ok) return false;
             var rd = RoundDirector.instance;
             if (rd == null || rd.allExtractionPointsCompleted) return false;
@@ -113,7 +113,7 @@ namespace LateJoin.Host.Steps
 
         internal static IEnumerable<Action> Run(JoinEntry e)
         {
-            if (!Net.IsHost || Cfg.FogTour == null || !Cfg.FogTour.Value || !SemiFunc.RunIsLevel()) yield break;
+            if (!Net.IsHost || e.Modded || Cfg.FogTour == null || !Cfg.FogTour.Value || !SemiFunc.RunIsLevel()) yield break;
             if (!SerializeSplit.Ok || !ExtractionTourGuard.Ok)
             {
                 Log.Debug($"fog tour for {e.Name} skipped: a PUN patch it needs is not applied");

@@ -33,8 +33,10 @@ namespace LateJoin.Host.Barriers
     }
 
     // P7: the all-dead check in RunManager.Update (RunManager.cs:267-290) counts a pending joiner's avatar as
-    // alive (isDisabled=false from Awake), so a run whose real players are all dead never ends.
-    // Only when that changes the outcome (every non-pending avatar disabled, a pending one not), pending avatars
+    // alive (isDisabled=false from Awake), so a run whose real players are all dead never ends. The arena has its own
+    // alive counts (vanilla skips it here); ArenaPending covers them.
+    // Only when that changes the outcome (every other avatar disabled, a pending one not), the avatars of pending
+    // joiners that cannot play (Pending.CannotPlay; a Generated joiner already in Main counts as alive, as in vanilla)
     // are marked disabled for the duration of this Update call and restored in the finalizer, which always runs.
     [HarmonyPatch(typeof(RunManager), "Update")]
     internal static class AllDeadIgnoresPending
@@ -52,23 +54,10 @@ namespace LateJoin.Host.Barriers
                 var gd = GameDirector.instance;
                 if (gd == null || gd.PlayerList.Count == 0 || SemiFunc.RunIsArena() || gd.currentState != GameDirector.gameState.Main) return;
 
-                List<PlayerAvatar> flip = null;
-                int real = 0;
-                foreach (var a in gd.PlayerList)
-                {
-                    if (a == null) return; // vanilla would throw here; leave it alone
-                    if (JoinTracker.IsPending(a))
-                    {
-                        if (!a.isDisabled) (flip ??= new List<PlayerAvatar>()).Add(a);
-                        continue;
-                    }
-                    real++;
-                    if (!a.isDisabled) return; // a real player is alive: vanilla result already correct
-                }
-                if (real == 0 || flip == null) return;
-
-                foreach (var a in flip) a.isDisabled = true;
+                var flip = Pending.AliveFlip(gd.PlayerList);
+                if (flip == null) return;
                 __state = flip;
+                Pending.Disable(flip);
                 Pending.Note("All-dead check");
             }
             catch (Exception e)
@@ -82,14 +71,6 @@ namespace LateJoin.Host.Barriers
         [HarmonyFinalizer]
         private static void Finalizer(List<PlayerAvatar> __state) => Restore(__state);
 
-        private static void Restore(List<PlayerAvatar> flipped)
-        {
-            if (flipped == null) return;
-            foreach (var a in flipped)
-            {
-                try { if (a != null) a.isDisabled = false; }
-                catch (Exception e) { Log.Warn("P7 restore failed: " + e.GetBaseException().Message); }
-            }
-        }
+        private static void Restore(List<PlayerAvatar> flipped) => Pending.Restore(flipped, "P7");
     }
 }

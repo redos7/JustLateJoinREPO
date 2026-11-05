@@ -122,7 +122,7 @@ namespace LateJoin.Client
         }
 
         // The LateJoin host tags its Steam lobby (GateController.SteamLobbyTag).
-        private static bool HostRunsLateJoin()
+        internal static bool HostRunsLateJoin()
         {
             try
             {

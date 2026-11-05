@@ -34,12 +34,11 @@ namespace LateJoin.Client
     // Audit 3: the read ADDS the levels, so an upgrade delta whose RightAway already raised the live value before the
     // read (a SharedUpgradesPlus share, TesterUpgradeCommandRPC) counts twice. Afterwards, set the values from the base
     // captured at Start plus the levels; when nothing landed early that is exactly what vanilla computed.
+    // Audit [15]: the wait is ClientState.StatsWait (30 s on a LateJoin host, 3 s on a host that never pushes the stats).
     [ClientFix]
     [HarmonyPatch(typeof(PhysGrabber), "LateStart")]
     internal static class GrabberWaitForStats
     {
-        private const float MaxWait = 30f;
-
         [HarmonyPostfix]
         private static void Postfix(PhysGrabber __instance, ref IEnumerator __result)
         {
@@ -53,8 +52,8 @@ namespace LateJoin.Client
 
         private static IEnumerator Wait(PhysGrabber g, IEnumerator original, float strengthBase, float throwBase, float rangeBase)
         {
-            float until = Time.realtimeSinceStartup + MaxWait;
-            while (ClientState.MaybeLate && !ClientState.StatsReceived && Time.realtimeSinceStartup < until)
+            float since = Time.realtimeSinceStartup;
+            while (ClientState.MaybeLate && !ClientState.StatsReceived && Time.realtimeSinceStartup < since + ClientState.StatsWait)
                 yield return new WaitForSeconds(0.2f);
             while (original.MoveNext()) yield return original.Current;
             try { Settle(g, strengthBase, throwBase, rangeBase); }

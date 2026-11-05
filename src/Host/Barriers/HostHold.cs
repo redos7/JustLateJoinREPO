@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LateJoin.Core;
 using LateJoin.Host.Steps;
+using Photon.Pun;
 using UnityEngine;
 
 namespace LateJoin.Host.Barriers
@@ -19,7 +20,7 @@ namespace LateJoin.Host.Barriers
     /// a token in their Generated step, wait for <see cref="Proven"/> (the joiner's own loading animation finished, so the screen
     /// really is up; with RunManager.skipLoadingUI there is none, acs/LoadingUI.cs:225-283), do their work, then
     /// <see cref="Done"/>. <see cref="Tick"/> (JoinTracker.Update) sends the held P6 under the same Once key once the Generated
-    /// stage ended and every token is done and settled, at the hard deadline (Generated + HoldMaxSeconds; the joiner's
+    /// stage ended and every token is done and settled, at the hard deadline (Generated + HoldMaxSeconds, at most 11 s, minus the round trip; the joiner's
     /// "Press Back to exit" shows about 15 s after Generated: acs/GameDirector.cs:541-551, acs/NetworkManager.cs:209-216), or at
     /// once on exclude, a new attempt, the host leaving Main, a restart or the option being turned off. Dropped on leave and
     /// level change.
@@ -177,9 +178,28 @@ namespace LateJoin.Host.Barriers
             return Mathf.Max(0f, Deadline(e) - Time.realtimeSinceStartup);
         }
 
+        /// <summary>Most seconds held after the host saw Generated, before the round trip is taken off (audit [12]).</summary>
+        private const float MaxHoldSeconds = 11f;
+
         // The joiner's own "stuck in loading" prompt appears 15 s after its SetStart (loadingScreenTimer starts at 10, prompt
-        // at 25: acs/GameDirector.cs:541-551, acs/NetworkManager.cs:209-216), so never hold longer than 13 s.
-        private static float Deadline(JoinEntry e) => e.GeneratedAt + Mathf.Clamp(Cfg.HoldMaxSeconds.Value, 0f, 13f);
+        // at 25: acs/GameDirector.cs:541-551, acs/NetworkManager.cs:209-216). Audit [12]: GeneratedAt is when the joiner's
+        // signal reached the host, one way after its SetStart, and the release needs another one way back, so the round trip
+        // (host and joiner to the server) is taken off, and the cap leaves room for frame hitches.
+        private static float Deadline(JoinEntry e) =>
+            e.GeneratedAt + Mathf.Max(0f, Mathf.Clamp(Cfg.HoldMaxSeconds.Value, 0f, MaxHoldSeconds) - RoundTripSeconds(e));
+
+        /// <summary>Host ping plus the joiner's own ping (PlayerAvatar.playerPing, synced in its serialization, acs/PlayerAvatar.cs:2190/2274).</summary>
+        private static float RoundTripSeconds(JoinEntry e)
+        {
+            try
+            {
+                int host = PhotonNetwork.GetPing();
+                var a = SemiFunc.PlayerAvatarGetFromPhotonPlayer(e.Player);
+                int joiner = a != null && a.playerPing > 0 ? a.playerPing : host; // not serialized yet: assume a host-like ping
+                return Mathf.Clamp(host + joiner, 0, 3000) / 1000f;
+            }
+            catch { return 0.3f; }
+        }
 
         /// <summary>Called by <see cref="HoldStageEnd"/> once the joiner's Generated stage has run every step.</summary>
         internal static void StageEnded(JoinEntry e)

@@ -35,8 +35,9 @@ namespace LateJoin.Client
             if (h == null || lg == null || LevelGenerator.Instance != lg || RunManager.instance == null) yield break;
             if (SemiFunc.MenuLevel()) yield break; // a real lobby-menu join: vanilla skips Fetch there on purpose
             // Read the upgrades the host sends at InScene (P10), not a fresh joiner's empty stats.
-            float until = Time.realtimeSinceStartup + StatsWait;
-            while (!ClientState.StatsReceived && ClientState.InJoinSession && Time.realtimeSinceStartup < until) yield return null;
+            // Audit [15]: no longer than the shorter ClientState.StatsWait on a host that never pushes the stats.
+            float since = Time.realtimeSinceStartup;
+            while (!ClientState.StatsReceived && ClientState.InJoinSession && Time.realtimeSinceStartup < since + Mathf.Min(StatsWait, ClientState.StatsWait)) yield return null;
             // The host already pushed this player's health (Players.OwnHealth): nothing left to do.
             if (h == null || h.healthSet) yield break;
             Log.Info("client: late join skipped PlayerHealth.Fetch; running it now");

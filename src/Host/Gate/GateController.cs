@@ -36,6 +36,9 @@ namespace LateJoin.Host.Gate
         /// <summary>The Steam lobby was unlocked by the gate and has not been locked since.</summary>
         internal static bool SteamUnlocked => _applied == Applied.Open;
 
+        /// <summary>Audit [0]: the gate's state for the join diagnostics ("open", "closed: reason", or "idle").</summary>
+        internal static string Describe() => _applied == Applied.Unknown ? "idle" : (_applied == Applied.Open ? "open" : "closed") + (string.IsNullOrEmpty(_lastReason) ? "" : ": " + _lastReason);
+
         internal static void Ensure()
         {
             if (Instance != null || Plugin.Instance == null) return;
@@ -275,6 +278,24 @@ namespace LateJoin.Host.Gate
         {
             try { a(); }
             catch (Exception e) { Log.Warn($"join gate: {what} failed: {e.GetBaseException().Message}"); }
+        }
+
+        /// <summary>
+        /// Audit [16]: close at once when a joiner enters, instead of on the next 0.25 s tick (SetRoomOpen is asynchronous on
+        /// top). Only while the gate itself holds the room open; Close sets _lastCloseAt, so the debounce and the tick decide
+        /// the reopen as before. Photon can still admit a JoinRoom that was already in flight.
+        /// </summary>
+        internal static void CloseNow(string reason)
+        {
+            try
+            {
+                if (!Net.IsHost || _applied != Applied.Open) return;
+                var room = PhotonNetwork.CurrentRoom;
+                if (room == null || !room.IsOpen) return;
+                Close(reason);
+                _lastReason = reason;
+            }
+            catch (Exception e) { Log.Warn("join gate: immediate close failed: " + e.GetBaseException().Message); }
         }
 
         /// <summary>D1: host RunManager.ChangeLevel prefix. Closes before UpdateLevelRPC / RestartScene run.</summary>

@@ -1,5 +1,7 @@
+using System;
 using HarmonyLib;
 using Photon.Pun;
+using Photon.Realtime;
 
 namespace LateJoin.Core
 {
@@ -27,6 +29,7 @@ namespace LateJoin.Core
             Plugin.RunLatePass();
             JoinTracker.Instance?.RegisterCallbacks();
             ModChannel.Subscribe();
+            JoinDiagnostics.Subscribe();
         }
     }
 
@@ -46,7 +49,43 @@ namespace LateJoin.Core
         [HarmonyWrapSafe]
         private static void Postfix(PhotonMessageInfo _info)
         {
-            if (Net.IsHost && _info.Sender != null) JoinTracker.Instance?.OnSceneSpawned(_info.Sender);
+            if (!Net.IsHost || _info.Sender == null) return;
+            JoinDiagnostics.OnSceneSpawned(_info.Sender); // any scene, the lobby menu included
+            JoinTracker.Instance?.OnSceneSpawned(_info.Sender);
+        }
+    }
+
+    // Audit [2]/[7]: remove an excluded joiner that never built its level before the next level's Generate waits for it.
+    // Void prefix, never defers ChangeLevel (C13).
+    [HarmonyPatch(typeof(RunManager), nameof(RunManager.ChangeLevel))]
+    internal static class KickUnbuiltOnChangeLevel
+    {
+        [HarmonyPrefix]
+        private static void Prefix(RunManager __instance, bool __runOriginal)
+        {
+            if (!__runOriginal || __instance == null || __instance.restarting) return;
+            try { JoinTracker.Instance?.OnChangeLevel(); }
+            catch (Exception e) { Log.Warn("unbuilt-joiner kick at ChangeLevel failed: " + e.GetBaseException().Message); }
+        }
+    }
+
+    // Audit [0]: room-cache tally for the join diagnostics. Read-only postfix on the single send path of every PUN event
+    // (PhotonNetwork.RaiseEventInternal and the raw sends go through LoadBalancingClient.OpRaiseEvent, pun PhotonNetwork.cs:1807/1821).
+    [LatePatch]
+    [HarmonyPatch(typeof(LoadBalancingClient), nameof(LoadBalancingClient.OpRaiseEvent))]
+    internal static class TallyRoomCache
+    {
+        private static bool Prepare() => Cfg.JoinDiagnostics == null || Cfg.JoinDiagnostics.Value;
+
+        [HarmonyPostfix]
+        [HarmonyWrapSafe]
+        private static void Postfix(byte eventCode, object customEventContent, RaiseEventOptions raiseEventOptions, bool __result)
+        {
+            if (!__result || raiseEventOptions == null) return;
+            if (eventCode == 123 || eventCode == 124) JoinDiagnostics.NoteKickEvent(eventCode, customEventContent);
+            var c = raiseEventOptions.CachingOption;
+            if (c != EventCaching.AddToRoomCache && c != EventCaching.AddToRoomCacheGlobal && c != EventCaching.RemoveFromRoomCache) return;
+            JoinDiagnostics.OnCacheOp(eventCode, customEventContent, c);
         }
     }
 
