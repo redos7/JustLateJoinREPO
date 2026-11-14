@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using LateJoin.Core;
+using Photon.Pun;
 using UnityEngine;
 
 namespace LateJoin.Host.Steps
@@ -37,12 +39,69 @@ namespace LateJoin.Host.Steps
             }
             foreach (var a in dead) yield return () => Override(a, e);
             float until = Time.realtimeSinceStartup + PlayerLinks.LendWait;
+            var replayAt = new Dictionary<PlayerAvatar, float>();
             foreach (var a in dead)
             {
                 if (NeedsSpectated(a, e)) foreach (var wait in PlayerLinks.AwaitLendable(a, until)) yield return wait;
-                yield return () => Spectated(a, e);
+                yield return () => { if (Spectated(a, e)) replayAt[a] = Time.realtimeSinceStartup; };
+            }
+            if (replayAt.Count == 0) yield break;
+            // Own coroutine: the catch-up runner is sequential, and this watch must not hold back later steps or the hold.
+            yield return () => { if (Plugin.Instance != null) Plugin.Instance.StartCoroutine(WatchSpectated(e, replayAt)); };
+        }
+
+        // The true edge was read live: an owner's off edge already in flight to the host can reach the joiner before our
+        // replay, and then nothing turns it off there (the joiner keeps hearing the dead player through their head). Only an
+        // edge the host sees within one race window (about a round trip) of the replay can have done that; any later edge
+        // reached the joiner after the replay, in the owner's order. So: watch each replayed head for that window, and if
+        // its state changed then and stays changed for a short debounce, send the current state once. Never more than once.
+        private static IEnumerator WatchSpectated(JoinEntry e, Dictionary<PlayerAvatar, float> replayAt)
+        {
+            int level = JoinTracker.LevelSerial;
+            float race = 0.5f;
+            try { race = Mathf.Max(0.5f, 2f * PhotonNetwork.GetPing() / 1000f); } catch { }
+            var changedAt = new Dictionary<PlayerAvatar, float>();
+            while (replayAt.Count > 0)
+            {
+                yield return null;
+                try
+                {
+                    if (!Net.IsHost || !Net.InRoom(e.Player) || JoinTracker.LevelSerial != level) yield break;
+                    float now = Time.realtimeSinceStartup;
+                    foreach (var a in replayAt.Keys.ToList())
+                    {
+                        float at = replayAt[a];
+                        // A revive resets mixer and head on the joiner itself.
+                        if (a == null || !a.deadSet || !a.isDisabled || !PlayerLinks.HeadLinked(a, e)) { replayAt.Remove(a); continue; }
+                        bool current = a.playerDeathHead.spectated;
+                        if (current)
+                        {
+                            changedAt.Remove(a);
+                            if (now > at + race + SpectateSettle) replayAt.Remove(a); // the replay stood
+                            continue;
+                        }
+                        if (!changedAt.TryGetValue(a, out float since))
+                        {
+                            if (now > at + race) { replayAt.Remove(a); continue; } // a later edge: the joiner got it live, in order
+                            changedAt[a] = now;
+                            continue;
+                        }
+                        if (now - since < SpectateSettle) continue;
+                        replayAt.Remove(a);
+                        if (SendSpectated(a, e, false))
+                            Log.Info($"{a.playerName} stopped spectating while their head state was replayed to {e.Name}; sent the off edge");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("spectate watch failed: " + ex.GetBaseException().Message);
+                    yield break;
+                }
             }
         }
+
+        /// <summary>Debounce: an owner who flips spectate quickly is left alone until the state holds this long.</summary>
+        private const float SpectateSettle = 0.5f;
 
         // acs/PlayerDeathHead.cs:1854 SeenSetRPC(bool): accepts the master. serverSeen hides/shows the head on the map.
         private static void Seen(PlayerAvatar a, JoinEntry e)
@@ -70,13 +129,25 @@ namespace LateJoin.Host.Steps
 
         // [21]: SpectatedSetRPC(bool) / SpectatedLowEnergySetRPC(bool) are sent All on change and not buffered
         // (acs/PlayerDeathHead.cs:1467, :1570). Both check OwnerOnlyRPC against the AVATAR view (:1479, :1582) while
-        // travelling on the head view, so the avatar view is lent. Only the true edges: off is the owner's to send.
-        private static void Spectated(PlayerAvatar a, JoinEntry e)
+        // travelling on the head view, so the avatar view is lent. The replay sends the true edge; the watch in Build sends
+        // a settled off if the owner's off edge raced it.
+        private static bool Spectated(PlayerAvatar a, JoinEntry e)
         {
-            if (!NeedsSpectated(a, e)) return;
+            if (!NeedsSpectated(a, e)) return false;
             var h = a.playerDeathHead;
-            if (!PlayerLinks.RpcAsOwnerOf(a.photonView, h.photonView, "SpectatedSetRPC", e.Player, true)) return;
+            if (!PlayerLinks.RpcAsOwnerOf(a.photonView, h.photonView, "SpectatedSetRPC", e.Player, true)) return false;
             if (h.spectatedLowEnergy) PlayerLinks.RpcAsOwnerOf(a.photonView, h.photonView, "SpectatedLowEnergySetRPC", e.Player, true);
+            return true;
+        }
+
+        // A correction after the replay, in the owner's order: off sends low energy off first (acs/PlayerDeathHead.cs:1466-1475).
+        private static bool SendSpectated(PlayerAvatar a, JoinEntry e, bool on)
+        {
+            if (a == null || !a.deadSet || !a.isDisabled || PlayerLinks.OwnedBy(a, e.Player) || !PlayerLinks.HeadLinked(a, e)) return false;
+            var h = a.playerDeathHead;
+            if (on) return Spectated(a, e);
+            PlayerLinks.RpcAsOwnerOf(a.photonView, h.photonView, "SpectatedLowEnergySetRPC", e.Player, false);
+            return PlayerLinks.RpcAsOwnerOf(a.photonView, h.photonView, "SpectatedSetRPC", e.Player, false);
         }
     }
 
@@ -87,7 +158,7 @@ namespace LateJoin.Host.Steps
     // Idempotent for a joiner that already has them (same list keeps its objects, same colours do nothing).
     // Item 3: DeathHeadCosmeticsCache now puts a host copy in the room cache, so this lend-based resend is the fallback for
     // a cache replay split across the head's setup flip (both copies rejected) and for the particle gradient.
-    // Head links are tested per joiner (item 10, PlayerLinks.HeadLinked(a, e)) in every step of this file.
+    // Head links: PlayerLinks.HeadLinked (the host recorded the avatar view id it sent in SetupRPC).
     internal sealed class DeathHeadCosmeticsStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;

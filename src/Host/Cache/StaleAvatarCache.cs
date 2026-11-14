@@ -38,7 +38,12 @@ namespace LateJoin.Host.Cache
         [HarmonyWrapSafe]
         private static void Postfix(PlayerAvatar __instance)
         {
-            if (!Net.IsHost || __instance == null || !StaleScene.Leaving()) return;
+            if (!Net.IsHost || __instance == null) return;
+            if (!StaleScene.Leaving())
+            {
+                Duplicate(__instance);
+                return;
+            }
             var pv = __instance.photonView;
             if (pv == null || pv.Owner == null || pv.Owner.IsLocal || !pv.isRuntimeInstantiated || pv.InstantiationId <= 0) return;
             Log.Info($"{pv.Owner.NickName}'s avatar arrived in a scene the host is leaving; removing it from the room cache");
@@ -46,6 +51,28 @@ namespace LateJoin.Host.Cache
             Clean(inst, view);
             // Its own buffered RPCs (AddToStatsManagerRPC from Start) can still be on their way: clean once more.
             Plugin.Instance.StartCoroutine(CleanLater(inst, view));
+        }
+
+        // The other half of the same gap: the joiner's old-scene avatar reaches the host only AFTER the host is in the next
+        // level (its first scene came up late; the host did not wait for it in Reload, R2). Nothing marks it as stale then,
+        // so it stays, here and on every client. When the joiner's real avatar for this level arrives, vanilla's Awake
+        // finds the owner already has one and destroys the NEW one on every machine (acs/PlayerAvatar.cs:358-366): nobody
+        // has the joiner's real views, it never finishes loading, and the others keep a frozen avatar at the spawn. That
+        // session cannot recover; removing the player does (their objects and cache entries go with them, and a rejoin
+        // starts clean). Only ever true in that state: one owner never has two avatars in a scene otherwise.
+        private static void Duplicate(PlayerAvatar fresh)
+        {
+            var gd = GameDirector.instance;
+            var pv = fresh.GetComponent<PhotonView>();
+            if (gd == null || gd.PlayerList == null || pv == null || pv.Owner == null || pv.Owner.IsLocal) return;
+            if (gd.PlayerList.Contains(fresh)) return; // vanilla kept it: no earlier avatar of this owner
+            foreach (var old in gd.PlayerList)
+            {
+                var opv = old != null ? old.GetComponent<PhotonView>() : null;
+                if (opv == null || opv.Owner != pv.Owner || opv.ViewID == pv.ViewID) continue;
+                Net.Kick(pv.Owner, "their avatar from the previous level arrived after the level change and replaced the real one; a rejoin starts clean");
+                return;
+            }
         }
 
         private static IEnumerator CleanLater(int inst, int view)

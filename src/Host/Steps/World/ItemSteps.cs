@@ -9,7 +9,7 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldItemValueStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 500;
+        public int Order => 204; // early: see World.ValuableValues
         public string Name => "World.ItemValues";
 
         public IEnumerable<Action> Build(JoinEntry e)
@@ -28,7 +28,7 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldBatteryStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 510;
+        public int Order => 205;
         public string Name => "World.Batteries";
 
         public IEnumerable<Action> Build(JoinEntry e)
@@ -50,7 +50,7 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldItemStickyStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 520;
+        public int Order => 206;
         public string Name => "World.ItemSticky";
 
         public IEnumerable<Action> Build(JoinEntry e)
@@ -64,7 +64,7 @@ namespace LateJoin.Host.Steps
                 yield return () => Net.Rpc(m, "StateSetRPC", e.Player, (int)ItemMine.States.Armed);
             }
 
-            // OutOfAmmo is held until the battery refills (the host then sends Idle). Batteries went first (Order 510).
+            // OutOfAmmo is held until the battery refills (the host then sends Idle). Batteries went first (Order 205).
             foreach (var g in WorldSync.All<ItemGun>())
             {
                 if (g == null || g.stateCurrent != ItemGun.State.OutOfAmmo) continue;
@@ -92,7 +92,7 @@ namespace LateJoin.Host.Steps
             }
 
             // Audit [5]: toggleState defaults to false on the joiner, so its orbs stay off and its first press repeats the
-            // host's value. Batteries went first (Order 510): the orb's Off->Appearing also needs batteryLife > 0.
+            // host's value. Batteries went first (Order 205): the orb's Off->Appearing also needs batteryLife > 0.
             // The toggling player's view id goes along, as in the game's own send; ItemDrone reads it for droneOwner.
             foreach (var t in WorldSync.All<ItemToggle>())
             {
@@ -123,7 +123,7 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldHingeStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 530;
+        public int Order => 207;
         public string Name => "World.Hinges";
 
         public IEnumerable<Action> Build(JoinEntry e)

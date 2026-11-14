@@ -10,7 +10,9 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldValuableValueStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 300;
+        // Before World.Extraction (220), Valuables.BlenderPop (351) and the other steps that wait: steps run one after
+        // another, and a joiner must not look at $100 valuables, parked enemies or unpriced items while one of them waits.
+        public int Order => 201;
         public string Name => "World.ValuableValues";
 
         public IEnumerable<Action> Build(JoinEntry e)
@@ -28,7 +30,7 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldValuableDiscoverStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 310;
+        public int Order => 202;
         public string Name => "World.ValuableDiscover";
 
         public IEnumerable<Action> Build(JoinEntry e)

@@ -102,7 +102,7 @@ namespace LateJoin.Core
         /// <summary>
         /// [44] An avatar view may be lent to a joiner only once the host has run its owner's voice link. That link
         /// (PlayerAvatar.UpdateMyPlayerVoiceChat, sent once, AllBuffered) is OwnerOnlyRPC on the joiner, and the joiner's
-        /// VoiceChatFetch drops a pending link while the view's owner differs (acs/PlayerAvatar.cs:609-649): landing inside
+        /// VoiceChatFetch drops a pending link while the avatar view's owner differs from the link's sender (voiceChatOwnerActorNumber, acs/PlayerAvatar.cs:626-684, retried every frame from Update): landing inside
         /// a lend, it is lost for the level and the joiner never hears that player. Once the host has run it, the server
         /// has already relayed it to the joiner, so every later lend lands after it. Views without a PlayerAvatar are safe.
         /// </summary>

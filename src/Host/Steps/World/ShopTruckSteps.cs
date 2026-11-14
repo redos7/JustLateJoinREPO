@@ -6,9 +6,57 @@ using Photon.Pun;
 namespace LateJoin.Host.Steps
 {
     // W12: a joiner with started=false on page 0 throws ArgumentOutOfRange on the host's next NextLineRPC.
-    // On a client InitializeTextTypingLogic/GotoPageLogic call NextLine, which only sends from the master.
+    // On a client InitializeTextTypingLogic/GotoPageLogic call NextLine, which only sends from the master
+    // (acs/TruckScreenText.cs:1034-1051), and DelayUpdate is master-only (:817-855): a client only ever types the lines the
+    // host announces with NextLineRPC. So InitializeTextTypingRPC alone leaves a late joiner with an EMPTY screen (no haul
+    // goal, no extraction count) until the host's next line, and GotoPageRPC only retypes line 0 of that page. Instead the
+    // text the host shows now is sent once through MessageSendCustomRPC(string playerName, string message): no sender
+    // check, with playerName "" it appends the taxman header plus the message (:1185-1229) and plays one line sound. The
+    // joiner's page and line indices follow from the host's next NextLineRPC (:1054-1065).
+    // A joiner that was in the room when the host initialised the screen typed along live: re-sending Initialize would
+    // wipe that text, so it is skipped (WorldClock "init").
+    // A joiner that got a NextLineRPC or GotoPageRPC live before this step (the host was announcing lines while it
+    // loaded) has isTyping stuck true: both set it without a started check (:1020-1031, :1277-1283), typing only runs
+    // once started (:437-447) and Initialize never clears it (:453-478), so MessageSendCustomRPC would return at its first
+    // line (:1187-1190). That joiner gets the old path: Initialize (it then types line 0 itself) plus the page, and the
+    // host's following lines arrive live (WorldClock "line").
     internal sealed class WorldTruckScreenStep : ICatchUpStep
     {
+        /// <summary>
+        /// What the host's screen shows now, in the form MessageSendCustomRPC appends: without the leading taxman header (the
+        /// receiver adds its own), plus the rest of the line the host is still typing when that rest has no [variable] left.
+        /// The text is already emoji-converted; EmojiText only replaces braces (acs/SemiFunc.cs:2400-2405), so it passes through.
+        /// </summary>
+        private static string Shown(TruckScreenText t)
+        {
+            try
+            {
+                string text = t.textMesh != null ? t.textMesh.text : null;
+                if (string.IsNullOrEmpty(text)) return null;
+                if (t.isTyping && t.pages != null && t.currentPageIndex >= 0 && t.currentPageIndex < t.pages.Count)
+                {
+                    var lines = t.pages[t.currentPageIndex].textLines;
+                    if (lines != null && t.currentLineIndex >= 0 && t.currentLineIndex < lines.Count)
+                    {
+                        string line = lines[t.currentLineIndex].text;
+                        if (line != null && t.currentCharIndex > 0 && t.currentCharIndex < line.Length)
+                        {
+                            string rest = line.Substring(t.currentCharIndex);
+                            if (rest.IndexOf('[') < 0) text += rest;
+                        }
+                    }
+                }
+                string head = t.nicknameTaxman;
+                if (!string.IsNullOrEmpty(head) && text.StartsWith(head, StringComparison.Ordinal)) text = text.Substring(head.Length);
+                return text;
+            }
+            catch (Exception ex)
+            {
+                Log.Debug("truck screen snapshot failed: " + ex.GetBaseException().Message);
+                return null;
+            }
+        }
+
         public CatchUpStage Stage => CatchUpStage.Generated;
         public int Order => 600;
         public string Name => "World.TruckScreen";
@@ -19,12 +67,27 @@ namespace LateJoin.Host.Steps
             var t = TruckScreenText.instance;
             if (t != null && t.started)
             {
-                yield return () => Net.Rpc(t, "InitializeTextTypingRPC", e.Player);
-                int page = t.currentPageIndex;
-                // InitializeTextTypingRPC always resets the joiner to page 0, so the page is always re-sent.
-                // currentPageIndex can sit at pages.Count after the last page (acs/TruckScreenText.cs:838-840); GotoPageLogic would index past it.
-                if (page > 0 && t.pages != null && page < t.pages.Count)
-                    yield return () => Net.Rpc(t, "GotoPageRPC", e.Player, t.currentPageIndex);
+                if (WorldSync.SeenLive(e, t, "init"))
+                {
+                    // typed along live: nothing to restore
+                }
+                else if (WorldSync.SeenLive(e, t, "line"))
+                {
+                    yield return () => Net.Rpc(t, "InitializeTextTypingRPC", e.Player);
+                    // currentPageIndex can sit at pages.Count after the last page (:838-840); GotoPageLogic would index past it.
+                    int page = t.currentPageIndex;
+                    if (page > 0 && t.pages != null && page < t.pages.Count)
+                        yield return () => Net.Rpc(t, "GotoPageRPC", e.Player, t.currentPageIndex);
+                }
+                else
+                {
+                    yield return () =>
+                    {
+                        if (t == null || !Net.Rpc(t, "InitializeTextTypingRPC", e.Player)) return;
+                        string text = Shown(t);
+                        if (!string.IsNullOrEmpty(text)) Net.Rpc(t, "MessageSendCustomRPC", e.Player, "", text);
+                    };
+                }
                 if (t.playerChatBoxState != TruckScreenText.PlayerChatBoxState.Idle)
                     yield return () => Net.Rpc(t, "PlayerChatBoxStateUpdateRPC", e.Player, t.playerChatBoxState);
                 // Vanilla state for anyone in the level: it starts the left-behind countdown only if the joiner is outside the truck.
@@ -39,6 +102,30 @@ namespace LateJoin.Host.Steps
                 yield return () => Net.Rpc(o, "TruckScreenOpenStartRPC", e.Player);
             }
         }
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(TruckScreenText), nameof(TruckScreenText.InitializeTextTypingRPC))]
+    internal static class WorldTruckScreenInitClockPatch
+    {
+        [HarmonyLib.HarmonyPostfix]
+        [HarmonyLib.HarmonyWrapSafe]
+        private static void Postfix(TruckScreenText __instance) => WorldClock.Mark(__instance, "init");
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(TruckScreenText), nameof(TruckScreenText.NextLineRPC))]
+    internal static class WorldTruckScreenLineClockPatch
+    {
+        [HarmonyLib.HarmonyPostfix]
+        [HarmonyLib.HarmonyWrapSafe]
+        private static void Postfix(TruckScreenText __instance) => WorldClock.Mark(__instance, "line");
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(TruckScreenText), nameof(TruckScreenText.GotoPageRPC))]
+    internal static class WorldTruckScreenPageClockPatch
+    {
+        [HarmonyLib.HarmonyPostfix]
+        [HarmonyLib.HarmonyWrapSafe]
+        private static void Postfix(TruckScreenText __instance) => WorldClock.Mark(__instance, "line");
     }
 
     // W20-W23 and the shop parts of W18.

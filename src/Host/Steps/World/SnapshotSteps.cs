@@ -40,6 +40,8 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldSerializeResetStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
+        // Stays last: it is a broadcast (every view resends in full to everyone), so it runs once, after every replay
+        // that could still change an object on the joiner.
         public int Order => 999;
         public string Name => "World.SerializeReset";
 

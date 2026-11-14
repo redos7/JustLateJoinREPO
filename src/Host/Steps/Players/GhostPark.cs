@@ -8,13 +8,13 @@ namespace LateJoin.Host.Steps
 {
     /// <summary>
     /// Item 10 fallback ([43], Cfg.HeadSetupRepair): a dead player whose death head the joiner provably has not linked
-    /// cannot be shown dead there (PlayerDeathDone throws at playerDeathHead.Trigger, acs/PlayerAvatar.cs:1644), so the
+    /// cannot be shown dead there (a later ReviveRPC refuses a headless avatar, acs/PlayerAvatar.cs:1766-1769), so the
     /// joiner would keep a standing ghost with a live, spatial voice. Instead the host moves only the joiner's copy of that
     /// avatar out of the world: SpawnRPC(Vector3, Quaternion, bool) is MasterOnlyRPC and, on a view the joiner does not own,
     /// only sets rb, transform, client and visual positions (acs/PlayerAvatar.cs:1510-1541). A dead owner's avatar is inactive
     /// and never serializes (PUN skips inactive views), so the copy stays at physDisabledPosition with its voice and name tag.
     /// Mandatory undo: every parked copy is sent back to the live pose when the host runs ReviveRPC for that player (the
-    /// joiner's own ReviveRPC refuses a headless avatar, :1745-1749, so it would otherwise stay parked). Records are per
+    /// joiner's own ReviveRPC refuses a headless avatar, :1766-1769, so it would otherwise stay parked). Records are per
     /// (avatar view, joiner actor) and survive the joiner's Joined; cleared on level change, skipped for players who left.
     /// Normal games never park: only PlayerStateStep (a late joiner's catch-up) calls <see cref="Park"/>.
     /// </summary>

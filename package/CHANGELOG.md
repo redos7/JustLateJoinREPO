@@ -1,4 +1,50 @@
 # Changelog
 
+## Unreleased
+- Game update (2026-11-05): death head and tumble links now use the avatar view id. The host no longer sends the old
+  steamID form (it was dropped on every client) and no longer replaces a correct cached head link with a broken one, which
+  could leave later joiners seeing a revived player as dead and not hearing them.
+- A player who joined late in the same level could stay inaudible to a later joiner (voice stuck on the dead/spectate
+  mixer). Modded joiners fix it locally. For vanilla joiners the host re-applies the voice with a hidden, targeted revive
+  message (`VoiceMixerRepair`, on by default).
+- A dead player's head voice replayed to a joiner is corrected if the owner stopped spectating at the same moment.
+- RepoAdminMenu: no more ArgumentNullException burst while a joiner's player id is not known yet.
+- Host: a player who left while holding a cart handle, vehicle seat or similar grab area could leave the host throwing a
+  NullReferenceException every frame until the level ended (and that object's grab area dead). Stale grabs are now removed.
+- Loading watchdog: no longer fires in the same moment a held loading screen is released.
+- Vanilla joiners: the truck screen is no longer blank after a late join. The host sends the text it shows now, not just
+  an empty initialised screen, and no longer wipes the screen of a joiner who was already there when it was set up.
+- Vanilla joiners: the hotbar is off in the level they joined into (`HotbarGuard`, on by default). On a late join the
+  hotbar slots usually never register, and an item put into such a slot disappeared for everyone until the next level.
+  The item now stays in the hand; the hotbar works normally from the next level on.
+- Vanilla joiners: valuable values, despawned enemies, item prices, batteries, item states and doors are sent before
+  the catch-up steps that wait (extraction replay, blender), so a joiner no longer sees $100 valuables or parked
+  enemies while those wait.
+- The host player's own death no longer counts as "host left the level": it closed the room and the Steam lobby for a
+  few seconds on every host death and dropped a held loading screen early.
+- A joiner that is still building the level gets twice the `GeneratedTimeoutSeconds` (a slow machine took 119 s in the
+  field, one second short of being kicked). A joiner caught mid-load by a level change is kicked after 40-45 s without
+  a scene, not 18-21 s: the other players are not on a loading screen while they wait, only without fog and music.
+- Objects the host creates while a level is ending (grenades, enemy drops, projectiles) are kept out of the next
+  level's room cache; late joiners of the next level saw them as ghost objects only they could grab.
+- A player who left while healing someone (or holding a TV, a battery charger) no longer leaves the host throwing an
+  error every frame and that player healed by nobody.
+- Voice repair: the joiner can no longer trigger the first extraction point by accident during the repair, and a
+  repair is sent again when the joiner's game restarts its scene.
+- Join records: a player whose connection died is tagged by how long they were silent (the "7 second" drops are the
+  joiner's link to the room's Photon server dying before their game joined; the host cannot prevent it). The warning
+  for a room where this keeps happening now also works when successful joins are mixed in, shows in the lobby menu,
+  and each room logs its Photon server address.
+- Join records: the drops while joining all happened on one Photon server subnet in the field (17 of 67 joiners on
+  80.240.97.x, 0 of 176 elsewhere). The host now keeps a count per server subnet (`BepInEx/JustLateJoin/servers.txt`)
+  and is told in the lobby menu when a new lobby lands on one with a bad record, before anyone has to be dropped.
+- New: `AvoidBadServers` (on by default) and `AvoidServers` in the Join section. When you create a public lobby and
+  Photon offers a game server with a bad record in `servers.txt`, or one you listed, the host asks Photon for another
+  server (up to 5 times) before the lobby is created. Private (Steam-named) lobbies are not covered.
+- Spawn diagnostics: a `SpawnRPC` sent by a player who is not the host is logged as ignored (the game only accepts it
+  from the host); the fog tour says in the log why it was skipped.
+- Diagnostics: every spawn-gate run during a join, any re-spawn of a player already in the level (with the caller), and
+  any SpawnRPC that moves an already-spawned player more than 3 m are written to the log and the join record file.
+
 ## 1.0.0
 First release.

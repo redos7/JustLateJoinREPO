@@ -146,7 +146,7 @@ namespace LateJoin.Host.Gate
         }
     }
 
-    // Item 19 retry hook: the avatar's steamID becomes known here (the owner's AddToStatsManagerRPC, acs/PlayerAvatar.cs:573-605),
+    // Item 19 retry hook: the avatar's steamID becomes known here (the owner's AddToStatsManagerRPC, acs/PlayerAvatar.cs:588-606, or NetworkManager.OnPlayerEnteredRoom, acs/NetworkManager.cs:236-240),
     // which turns an Unknown membership into an answer. Same conditions as the other senders: the lobby menu (vanilla sends
     // there from RunManagerPUN.Start) or a Steam lobby the gate unlocked. TrySend's guards make repeats (every level's new
     // avatars) no-ops for members and for actors already sent to.

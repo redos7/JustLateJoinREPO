@@ -26,8 +26,16 @@ namespace LateJoin.Core
         /// <summary>A leave this soon after entering, with zero events, counts toward the drop streak.</summary>
         private const float QuickLeaveSeconds = 15f;
         private const int StreakForNotice = 3;
-        /// <summary>The fixed-timer drops seen in the field land 7.0-8.3 s after entering (audit [0]).</summary>
-        private const float FixedTimerMin = 6.5f, FixedTimerMax = 9f;
+        /// <summary>
+        /// A player whose last event is this old when they leave lost their connection: every client in a scene sends
+        /// several events a second. The game sets Photon's resend allowance to 9 (pun/Photon.Pun/PhotonNetwork.cs:1222-1223),
+        /// so either side gives up about 7 s after the link dies; the "fixed 7.3 s" drops of audit [0] are this, for joiners
+        /// whose link to the room's game server died before their client processed its own join (they never even send the
+        /// automatic nickname property, event 253). Nothing the host sends or withholds changes it.
+        /// </summary>
+        private const float SilentSeconds = 5f;
+        /// <summary>Bad-room test: this many connection losses at join, by at least two different players, among the last enters.</summary>
+        private const int DropsForNotice = 3, DropWindow = 10;
         private const int LastCodes = 5;
         private const int KeepFileDays = 7;
 
@@ -63,8 +71,13 @@ namespace LateJoin.Core
         private static readonly Dictionary<byte, int> PersistentByCode = new Dictionary<byte, int>();
 
         private static int _streak;
+        // Outcome of the last DropWindow enters that are settled: user id of a joiner who lost the connection at join, or
+        // null for one who stayed (or left on their own). A bad room mixes both, so a plain streak misses it.
+        private static readonly Queue<string> Outcomes = new Queue<string>(DropWindow + 1);
+        private static int _roomDrops, _roomEnters, _dropsAtNotice;
         private static float _roomSince = -1f;
         private static string _pendingNotice;
+        private static float _menuReadySince = -1f;
         private static bool _subscribed;
         private static string _fileChecked;
 
@@ -86,15 +99,197 @@ namespace LateJoin.Core
             catch (Exception e) { Log.Warn("join diagnostics: event hook failed: " + e.GetBaseException().Message); }
         }
 
+        /// <summary>
+        /// The host does not want a new lobby on this game server (Host/Gate/ServerReroll): it is listed in Cfg.AvoidServers
+        /// (address prefixes), or Cfg.AvoidBadServers is on and its subnet has a bad record in servers.txt.
+        /// </summary>
+        internal static bool ServerAvoided(string address, out string why)
+        {
+            why = null;
+            try
+            {
+                string host = ServerHistory.Host(address);
+                if (string.IsNullOrEmpty(host)) return false;
+                string list = Cfg.AvoidServers != null ? Cfg.AvoidServers.Value : null;
+                if (!string.IsNullOrWhiteSpace(list))
+                {
+                    foreach (var raw in list.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string pre = raw.Trim().TrimEnd('.', '*').TrimEnd('.');
+                        if (pre.Length == 0) continue;
+                        if (host == pre || host.StartsWith(pre + ".", StringComparison.Ordinal))
+                        {
+                            why = "listed in AvoidServers";
+                            return true;
+                        }
+                    }
+                }
+                if (Cfg.AvoidBadServers != null && Cfg.AvoidBadServers.Value && Cfg.JoinRecordFile != null && Cfg.JoinRecordFile.Value
+                    && ServerHistory.Bad(address, out int drops, out int enters))
+                {
+                    why = $"{drops} of {enters} joining players lost their connection on {ServerHistory.Key(address)}.x before";
+                    return true;
+                }
+            }
+            catch (Exception e) { Log.Debug("server avoid check failed: " + e.GetBaseException().Message); }
+            return false;
+        }
+
         /// <summary>Joined, created or left a room: everything recorded belongs to the old one.</summary>
         internal static void OnRoomChanged()
         {
             Records.Clear();
             PersistentByCode.Clear();
             _cacheLevel = _cachePersistent = _cacheUnkeyed = _cacheGlobal = _cacheRemoves = 0;
+            if (_roomDrops > 0) Log.Info($"join record room summary: {_roomEnters} enters, {_roomDrops} lost the connection while joining");
+            ServerHistory.Flush();
             _streak = 0;
+            Outcomes.Clear();
+            _roomDrops = _roomEnters = _dropsAtNotice = 0;
             _pendingNotice = null;
             _roomSince = PhotonNetwork.InRoom ? Time.realtimeSinceStartup : -1f;
+            if (PhotonNetwork.InRoom && On)
+            {
+                Note("room server: " + ServerInfo());
+                ServerHistory.EnterRoom();
+            }
+        }
+
+        /// <summary>
+        /// Field records (2026-11-13/14, with the server address logged per room): every joiner that lost its connection
+        /// while joining was in a room on one Photon game-server subnet (17 of 67 enters on 80.240.97.x; 0 of 176 on three
+        /// others), so the cause is the route between some players and that server. Which server a new room gets is the
+        /// master server's choice, but the host can re-roll it by recreating the lobby. So the count of enters and of such
+        /// drops is kept per server subnet across sessions (BepInEx/JustLateJoin/servers.txt), and a new lobby that lands
+        /// on a subnet with a bad record gets the notice at once, in the lobby menu, before anyone has to be dropped.
+        /// Host only, local file only, no network effect.
+        /// </summary>
+        private static class ServerHistory
+        {
+            private const int MinDrops = 5;
+            private const float MinRate = 0.1f;
+            private const int KeepDays = 30;
+            private const int SaveEveryEnters = 10;
+
+            private sealed class Stat { internal int Enters, Drops; internal string Last; }
+
+            private static Dictionary<string, Stat> _stats;
+            private static string _key;
+            private static int _unsaved;
+
+            private static string FilePath => Path.Combine(BepInEx.Paths.BepInExRootPath, "JustLateJoin", "servers.txt");
+
+            private static string Key() => Key(PhotonNetwork.ServerAddress);
+
+            /// <summary>"80.240.97.59" for "80.240.97.59:27002" (also with a scheme in front).</summary>
+            internal static string Host(string a)
+            {
+                if (string.IsNullOrEmpty(a)) return null;
+                int scheme = a.IndexOf("://", StringComparison.Ordinal);
+                if (scheme >= 0) a = a.Substring(scheme + 3);
+                int colon = a.LastIndexOf(':');
+                if (colon > 0 && a.IndexOf(':') == colon) a = a.Substring(0, colon);
+                return a;
+            }
+
+            /// <summary>"80.240.97" for "80.240.97.59:27002"; the whole host name when it is not an IPv4 address.</summary>
+            internal static string Key(string address)
+            {
+                string a = Host(address);
+                if (string.IsNullOrEmpty(a)) return null;
+                var parts = a.Split('.');
+                return parts.Length == 4 && parts.All(x => int.TryParse(x, out _)) ? string.Join(".", parts, 0, 3) : a;
+            }
+
+            /// <summary>The subnet of this address has a bad record (the same test as the notice in <see cref="EnterRoom"/>).</summary>
+            internal static bool Bad(string address, out int drops, out int enters)
+            {
+                drops = enters = 0;
+                string key = Key(address);
+                if (key == null) return false;
+                Load();
+                if (!_stats.TryGetValue(key, out var s)) return false;
+                drops = s.Drops;
+                enters = s.Enters;
+                return s.Drops >= MinDrops && s.Drops >= MinRate * s.Enters;
+            }
+
+            private static void Load()
+            {
+                if (_stats != null) return;
+                _stats = new Dictionary<string, Stat>();
+                try
+                {
+                    if (!File.Exists(FilePath)) return;
+                    string cutoff = DateTime.UtcNow.AddDays(-KeepDays).ToString("yyyyMMdd");
+                    foreach (var line in File.ReadAllLines(FilePath))
+                    {
+                        var f = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (f.Length < 4 || f[0].StartsWith("#")) continue;
+                        if (!int.TryParse(f[1], out int enters) || !int.TryParse(f[2], out int drops)) continue;
+                        if (string.CompareOrdinal(f[3], cutoff) < 0) continue; // routes change: old records expire
+                        _stats[f[0]] = new Stat { Enters = enters, Drops = drops, Last = f[3] };
+                    }
+                }
+                catch (Exception e) { Log.Debug("server history load failed: " + e.GetBaseException().Message); }
+            }
+
+            internal static void Flush()
+            {
+                if (_stats == null || _unsaved == 0) return;
+                _unsaved = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                    var lines = new List<string> { "# JustLateJoin: per Photon game-server subnet: players who entered your lobbies, and how many lost the connection while joining. server enters drops lastSeenUtc" };
+                    lines.AddRange(_stats.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key} {kv.Value.Enters} {kv.Value.Drops} {kv.Value.Last}"));
+                    File.WriteAllLines(FilePath, lines);
+                }
+                catch (Exception e) { Log.Debug("server history save failed: " + e.GetBaseException().Message); }
+            }
+
+            private static Stat Current()
+            {
+                if (_key == null || !PhotonNetwork.IsMasterClient) return null;
+                Load();
+                if (!_stats.TryGetValue(_key, out var s)) _stats[_key] = s = new Stat();
+                s.Last = DateTime.UtcNow.ToString("yyyyMMdd");
+                return s;
+            }
+
+            /// <summary>A new room: remember its server and, when we host it, check that server's record.</summary>
+            internal static void EnterRoom()
+            {
+                try
+                {
+                    _key = Key();
+                    if (_key == null || !PhotonNetwork.IsMasterClient || Cfg.JoinRecordFile == null || !Cfg.JoinRecordFile.Value) { _key = null; return; }
+                    Load();
+                    if (!_stats.TryGetValue(_key, out var s) || s.Drops < MinDrops || s.Drops < MinRate * s.Enters) return;
+                    Log.Warn($"this lobby is on Photon server {_key}.x, where {s.Drops} of {s.Enters} joining players lost their connection in your earlier lobbies. "
+                             + "Recreating the lobby usually gets another server.");
+                    if (Cfg.DropStreakNotice.Value)
+                        _pendingNotice = $"This lobby's server has dropped {s.Drops} of {s.Enters} joining players before. Recreating the lobby usually gets a better one.";
+                }
+                catch (Exception e) { Log.Debug("server history check failed: " + e.GetBaseException().Message); }
+            }
+
+            internal static void Enter()
+            {
+                var s = Current();
+                if (s == null) return;
+                s.Enters++;
+                if (++_unsaved >= SaveEveryEnters) Flush();
+            }
+
+            internal static void Drop()
+            {
+                var s = Current();
+                if (s == null) return;
+                s.Drops++;
+                _unsaved++;
+                Flush();
+            }
         }
 
         // ---- inputs ---------------------------------------------------------------------------------
@@ -127,6 +322,8 @@ namespace LateJoin.Core
             try
             {
                 if (!On || !Net.IsHost || p == null || p.IsLocal) return;
+                _roomEnters++;
+                ServerHistory.Enter();
                 if (_roomSince < 0f) _roomSince = Time.realtimeSinceStartup;
                 var room = PhotonNetwork.CurrentRoom;
                 var r = new Record
@@ -153,6 +350,14 @@ namespace LateJoin.Core
         {
             if (sender != null && Records.TryGetValue(sender.ActorNumber, out var r) && r.SpawnedAt < 0f)
                 r.SpawnedAt = Time.realtimeSinceStartup - r.EnteredAt;
+        }
+
+        /// <summary>A one-off line for the join record file (and the log), e.g. a spawn event while someone joins.</summary>
+        internal static void Note(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            Log.Info(line);
+            if (Cfg.JoinDiagnostics != null && Cfg.JoinDiagnostics.Value) WriteFile("note: " + line);
         }
 
         internal static void NoteKick(Player p, string why)
@@ -235,6 +440,7 @@ namespace LateJoin.Core
                     {
                         r.Survived = true;
                         _streak = 0; // someone stayed: the drops are not "in a row" any more
+                        Outcome(null);
                     }
                 }
                 ShowPendingNotice(now);
@@ -253,11 +459,12 @@ namespace LateJoin.Core
                 if (!On || !Net.IsHost || p == null || !Records.TryGetValue(p.ActorNumber, out var r)) return false;
                 Records.Remove(p.ActorNumber);
                 float inRoom = Time.realtimeSinceStartup - r.EnteredAt;
-                bool fixedTimer = inRoom >= FixedTimerMin && inRoom <= FixedTimerMax;
+                float silent = r.Events == 0 ? inRoom : inRoom - r.LastAt;
+                bool lost = r.Kick == null && silent >= SilentSeconds;
                 var room = PhotonNetwork.CurrentRoom;
                 var sb = new StringBuilder();
                 sb.Append($"leave: {r.Name} ({r.Actor}, {r.UserId}) after {inRoom:0.0}s");
-                if (fixedTimer) sb.Append(" [fixed-timer drop]");
+                if (lost) sb.Append($" [connection lost, silent for {silent:0.0}s]");
                 sb.Append($"{(p.IsInactive ? " (inactive)" : "")}, entered in the {r.Scene}{(r.Lobby ? " (lobby menu)" : "")} as {r.CountAtEntry} in the room; ");
                 if (r.Events == 0) sb.Append("0 events");
                 else sb.Append($"{r.Events} events (first {r.FirstCode} at {r.FirstAt:0.00}s, last at {r.LastAt:0.0}s: {string.Join(",", r.Last)})");
@@ -272,6 +479,7 @@ namespace LateJoin.Core
                 else Log.Info("join record " + line);
                 WriteFile(line);
                 CountStreak(r, inRoom);
+                CountDrop(r, lost, inRoom);
                 return e != null;
             }
             catch (Exception ex)
@@ -297,10 +505,61 @@ namespace LateJoin.Core
             }
         }
 
+        private static void Outcome(string droppedUser)
+        {
+            Outcomes.Enqueue(droppedUser);
+            while (Outcomes.Count > DropWindow) Outcomes.Dequeue();
+        }
+
+        /// <summary>Connection lost before the joiner ever settled in (never survived QuickLeaveSeconds): counts toward the bad-room test.</summary>
+        private static void CountDrop(Record r, bool lost, float inRoom)
+        {
+            if (!lost || r.Survived || inRoom >= QuickLeaveSeconds) return;
+            _roomDrops++;
+            if (r.Events == 0) ServerHistory.Drop(); // the join itself never got through: the server-route signature
+            Outcome(r.UserId ?? r.Name ?? "?");
+            int drops = Outcomes.Count(x => x != null);
+            int users = Outcomes.Where(x => x != null).Distinct().Count();
+            if (drops < DropsForNotice || users < 2 || _roomDrops - _dropsAtNotice < DropsForNotice) return;
+            _dropsAtNotice = _roomDrops;
+            Log.Warn($"{drops} of the last {Outcomes.Count} joiners lost their connection while joining ({users} different players; room age {RoomAgeMinutes():0}min, "
+                     + $"server {ServerInfo()}). Their link to this room's Photon server dies before their game has joined; the host cannot fix that. "
+                     + "Recreating the lobby gets a new server and has fixed it so far; another region also helps.");
+            if (Cfg.DropStreakNotice.Value)
+                _pendingNotice = "New players keep losing their connection while joining this lobby. Recreating the lobby usually fixes it.";
+        }
+
+        private static string ServerInfo()
+        {
+            try
+            {
+                var c = PhotonNetwork.NetworkingClient;
+                string proto = c != null && c.LoadBalancingPeer != null ? c.LoadBalancingPeer.UsedProtocol.ToString() : "?";
+                return $"{PhotonNetwork.CloudRegion} {PhotonNetwork.ServerAddress} {proto}, host ping {PhotonNetwork.GetPing()}ms";
+            }
+            catch { return "?"; }
+        }
+
         private static void ShowPendingNotice(float now)
         {
             if (_pendingNotice == null) return;
-            // Kept until there is in-game UI to show it (not in the lobby menu or while loading); a new room clears it.
+            // In the lobby menu (where most of these drops happen and recreating the lobby is cheap) the only UI is a menu pop-up.
+            if (SemiFunc.RunIsLobbyMenu())
+            {
+                var mm = MenuManager.instance;
+                var lgm = LevelGenerator.Instance;
+                // Only on a lobby page that has been up for a moment: a pop-up opened while the menu scene is still
+                // coming up (a lobby that was just created) would be closed with the page under it.
+                if (mm == null || !mm.currentMenuPage || lgm == null || !lgm.Generated) { _menuReadySince = -1f; return; }
+                if (_menuReadySince < 0f) { _menuReadySince = now; return; }
+                if (now - _menuReadySince < 3f) return;
+                _menuReadySince = -1f;
+                try { mm.PagePopUp("Joining trouble", Color.yellow, _pendingNotice, "OK", richText: false); }
+                catch (Exception e) { Log.Debug("join diagnostics: menu notice failed: " + e.GetBaseException().Message); }
+                _pendingNotice = null;
+                return;
+            }
+            // Otherwise kept until there is in-game UI to show it (not while loading); a new room clears it.
             if (MissionUI.instance == null || SemiFunc.MenuLevel()) return;
             var gd = GameDirector.instance;
             if (gd == null || gd.currentState != GameDirector.gameState.Main) return;

@@ -43,7 +43,21 @@ Generated and Joined stage keys include `JoinEntry.Attempt`. A second `NetworkMa
 
 ### Diagnostics (`JoinDiagnostics`)
 
-Every join, including in the lobby menu, gets a record: events received from the joiner, first and last event, time in room, scene and gate state, room-cache tally. A one-line summary is logged when the player leaves. If three joiners in a row leave within 15 s having sent nothing, the host gets a warning and an in-game notice to recreate the room (the early-drop pattern seen in real logs, not caused by this mod).
+Every join, including in the lobby menu, gets a record: events received from the joiner, first and last event, time in room, scene and gate state, room-cache tally. A one-line summary is logged when the player leaves. A player whose last event is 5 s old when they leave is tagged `connection lost, silent for Xs`. The "7 second" drops are joiners whose link to the room's Photon game server died before their client processed its own join: they never send even the automatic nickname property, and the transport gives up after about 7 s (the game sets `SentCountAllowance = 9`). Nothing the host sends changes that. If three joiners in a row leave within 15 s having sent nothing, or three of the last ten enters (by at least two players) lost the connection that way, the host gets a warning and a notice to recreate the lobby: in game as mission text, in the lobby menu as a pop-up. Each room logs its Photon region, server address and protocol once. `ServerHistory` keeps enters and drops-at-join per game-server /24 subnet in `BepInEx/JustLateJoin/servers.txt` (30 days); a new lobby the host creates on a subnet with at least 5 drops and a 10 % drop rate gets the notice at once (field records: every such drop was on one subnet). `ServerReroll` (`src/Host/Gate/ServerReroll.cs`, `Cfg.AvoidBadServers`, `Cfg.AvoidServers`) goes one step earlier for a public lobby: the master's answer to `CreateGame` names the game server before the client connects to it, so for a server with a bad record or a listed prefix the host sends the create again (server-generated room names only, at most 5 times) instead of following the offer.
+
+Spawn diagnostics (`PlayerSpawnGate.cs`, `JoinDiagnostics.Note`): one line per `PlayerSpawn()` run while someone joins, when it kept anyone in place, or when it is not the level's first run (who was spawned, how many were kept in place, caller), a line for any `PlayerAvatar.Spawn` of an already-spawned player outside `PlayerSpawn()` (with the caller), and `SpawnRpcWatch` for any `SpawnRPC` that moves an already-spawned avatar more than 3 m (host: every avatar; client: only its own). Logging only.
+
+### Head and tumble links
+
+Since the 2026-11-05 game build, `PlayerDeathHead`/`PlayerTumble.SetupRPC` take the avatar's view id (int), not its steamID. `PlayerLinks` records the view id the host sent at `SetupDone` and `HeadLinked`/`TumbleLinked` compare against it. The SetupRPC steamID wait (`SetupSteamIdWait.cs`) and the head-link repair (`TryRepairHead`) are gone: the link no longer depends on the id.
+
+### Late-joiner voice mixer (vanilla joiners)
+
+A player S who joined during the level has their Voice 202 and their `UpdateMyPlayerVoiceChat` link close together in the room cache. A later joiner J can process both in one PUN dispatch, so the link runs before the Voice's `Start`, and `Start` then puts S on the spectate mixer for good (`PlayerVoiceChat.cs:492`, `VoiceChatFetch` never re-runs). Modded joiners fix it locally (`VoiceLinkedBeforeStart`). For vanilla joiners the host (`VoiceMixerRepair.cs`) records which remote voices ran `Awake` in the current level, then sends J a targeted `ReviveRPC(false)` + `SpawnRPC(current pose)` for each such living player whose head is linked:
+- `Players.VoiceMixerRepairHeld` (Generated/9000) runs behind the held loading screen once `HostHold.Proven(e)`: J's own loading animation finished, so its whole cache was dispatched (budget 0 after `GenerateDoneApply`) and every Voice `Start` ran.
+- `Players.VoiceMixerRepairJoined` (Joined/200) is the fallback for a joiner that was not held, and for the truck. It waits up to 2.5 s for the player to stop tumbling or riding.
+- If the host sees that player die within 3 s of a repair, it re-sends the `PlayerDeathRPC` to J, because the owner's death can reach J before the host's revive.
+- Cosmetic cost on J's copy: a green tint for about 0.4 s, and a crawl pose and crouch collider until the owner's next changed stream packet. Not covered: a copy whose head is not linked, the arena, and anything after host migration.
 
 
 
@@ -62,7 +76,7 @@ Every join, including in the lobby menu, gets a record: events received from the
 
 Each step has a `Stage`, which decides when it runs:
 - `InScene`: right away.
-- `Generated`: 1 s after that phase.
+- `Generated`: 1 s after that phase (at once when the phase was reached through the joiner's own loading-done RPC, a whole loading animation later).
 - `Joined`: when the joiner has joined.
 
 Steps run once per joiner per level, ordered by `Order`. The runner checks that the target is still valid before every message.
@@ -89,11 +103,10 @@ Steps run once per joiner per level, ordered by `Order`. The runner checks that 
 | Generated | 50 | NavMesh (W2, after the joiner is out of Load: audit [11]) |
 | Generated | 90 | The joiner's own max health and health (audit [6]/[9]) |
 | Generated | 100–199 | Players (§4), held objects, death heads and their cosmetics |
-| Generated | 200 | Round and extraction |
-| Generated | 300 | Valuables |
-| Generated | 400 | Enemies |
-| Generated | 500 | Items and doors |
-| Generated | 600 | Shop and truck |
+| Generated | 200 | Round |
+| Generated | 201–207 | Plain snapshots, before any step that waits: valuable values and discovery, despawned enemies, item values, batteries, item states, doors |
+| Generated | 210–220 | Haul list, extraction points (220 waits for the hold proof and for an extraction in flight) |
+| Generated | 600 | Shop and truck. The truck screen gets the host's current text (`MessageSendCustomRPC`), not just an empty initialised screen |
 | Generated | 625 | Walkie-talkie occupants (voice) |
 | Generated | 700–735 | Sticky states (§11), Birthday Boy balloons |
 | Generated | 740–745 | Enemy registration with existing players, enemy sub-states |
@@ -124,8 +137,20 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 - `Holding(e)` is true while the host avatar's P6 is still held. The loading watchdog skips a held joiner.
 
 **Join tracker additions**
-- Loading watchdog (`Cfg.LoadingWatchdog`, item 5) is for a joiner still pending 6 s after its own loading animation, or 20 s after Generated without one. In Main it re-sends P6 for every avatar the host has flagged, at most 2 rounds, 10 s apart. The host avatar gets a plain RPC; other avatars get it through a lend, only if they are `LendSafe` and not pending. It reads and spends no Once key.
-- Blocker kick (`Cfg.KickBlockingJoiner`, item 6 A, audit [2][4][5]): a joiner that keeps the other clients' level setup (`ModulesReadyPlayerList`) from finishing. A carried-over or before-Generated joiner whose scene never came up in this level is kicked 18-21 s into the waiters' loading, before vanilla's 25 s prompt; one whose scene is up (still building) or that only holds fog/music is kicked only after a phase timeout (`Excluded`) plus `BlockingGraceSeconds` (0-12, default 8). The ChangeLevel kick needs a timeout in the current level (`ExcludedLevel`).
+- Loading watchdog (`Cfg.LoadingWatchdog`, item 5) is for a joiner still pending 6 s after its own loading animation, or 20 s after Generated without one. A joiner whose screen HostHold held gets the same 6 s again after the release (`JoinEntry.WatchdogHeldAt`). In Main it re-sends P6 for every avatar the host has flagged, at most 2 rounds, 10 s apart. The host avatar gets a plain RPC; other avatars get it through a lend, only if they are `LendSafe` and not pending. It reads and spends no Once key.
+- Blocker kick (`Cfg.KickBlockingJoiner`, item 6 A, audit [2][4][5]): a joiner that keeps the other clients' level setup (`ModulesReadyPlayerList`) from finishing. A carried-over or before-Generated joiner whose scene never came up in this level is kicked 40-45 s into the level (the waiters are not on a loading screen: the host's `GenerateDone` starts them, and only fog, grading and music wait at `LevelGenerator.cs:514`); one whose scene is up (still building) or that only holds fog/music is kicked only after a phase timeout (`Excluded`) plus `BlockingGraceSeconds` (0-12, default 8). The ChangeLevel kick needs a timeout in the current level (`ExcludedLevel`).
+
+**Grab guards** (`src/Host/Spawn/GrabAreaGuard.cs`): on the master, before `PhysGrabObjectGrabArea.Update` and `StaticGrabObject.Update`, removes grabbers that are destroyed (their player left) from the object's `playerGrabbing`. `StaticGrabObject` only prunes that list while the local player's `grabbed` flag is set, and the master otherwise throws every frame for the rest of the level (and `PlayerHealthGrab` keeps healing from the departed player).
+
+**Hotbar guard** (`src/Host/Spawn/HotbarGuard.cs`, `Cfg.HotbarGuard`): the host does not answer `ItemEquippable.RPC_RequestEquip` from a joiner without the mod in the level it joined into from the menu (`JoinTracker.ArrivedFromMenu`). Such a client registers its hotbar slots only if the cached `UpdateLevelRPC` is dispatched within its first two frames (`InventorySpot.LateStart`), which it loses in a busy room; an equip into an unregistered slot hides the item for everyone until the next level. No RPC re-runs the registration and the host cannot see its result, so the item stays in the hand. Modded joiners (`ModChannel.ModdedActors`) and joiners carried over from the previous level are not affected.
+
+**Level-change details**
+- The gate also closes while the truck screen is locked for departure (`LockedStartingTruck`, `LockedDestroySlackers`): in the truck and the shop nothing else closes the room before `ChangeLevel`.
+- `LevelCacheWipe.OldSceneEnding`: between the wipe and the scene switch (the outro), every non-persistent instantiate the host sends is removed from the cache again at once, so it cannot reappear as a ghost object for the next level's late joiners.
+- `StaleAvatarCacheClean.Duplicate`: a joiner whose old-scene avatar reached the host only after the level change ends up with its real avatar destroyed on every machine (vanilla `PlayerAvatar.Awake`); that joiner is kicked, since only a rejoin recovers.
+- `JoinTracker.HostPlaying`: `gameState.Death` (the host player dying) counts as Main for the gate, the hold and the watchdog.
+- `HostHold.Deadline` counts from the joiner's SetStart: when the first Generated signal is the joiner's own loading-done RPC, the animation length (4.2 s) is taken off, and the Generated stage then starts without its 1 s delay.
+- The InScene phase (building the level, no progress signal) gets `2 x GeneratedTimeoutSeconds`.
 
 **Net helpers (`src/Core/Net.cs`)**
 - `RpcBufferedOthers(pv, method, args)` and `RemoveHostBuffered(viewId, method)`: buffered broadcast, and removal of the host's own cached copies.
@@ -135,6 +160,7 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 1. Buffered broadcasts of existing RPCs through `Net.RpcBufferedOthers`. They must be idempotent for players already in the room. Key 9 makes the per-level wipe remove them.
 2. Targeted raw events 202 (instantiate) and 204 (destroy) to one joiner, on existing views and prefabs. They are never cached. Never send 207.
 3. `[LatePatch]` patches on PUN internals (`PhotonNetwork.SendSerializeViewBatch`, `SendInstantiate`, `AllocateViewID`).
+4. A targeted, uncached `ReviveRPC(false)` + `SpawnRPC(pose)` to one vanilla joiner for a player who is alive (`Cfg.VoiceMixerRepair`, `VoiceMixerRepair.cs`). It is the only vanilla path that moves a living voice back to the living mixer. Never buffered, never to the avatar's owner, only for living players whose voice woke up this level.
 
 ## Rules for every patch
 

@@ -100,6 +100,12 @@ namespace LateJoin.Host.Spawn
         /// <summary>Drop extraction requests from <paramref name="actor"/> until realtime <paramref name="until"/> (replaces an earlier block).</summary>
         internal static void Block(int actor, float until) => BlockedUntil[actor] = until;
 
+        /// <summary>Like <see cref="Block"/>, but never shortens a block that is already running.</summary>
+        internal static void BlockAtLeast(int actor, float until)
+        {
+            if (!BlockedUntil.TryGetValue(actor, out var cur) || cur < until) BlockedUntil[actor] = until;
+        }
+
         internal static void Clear() => BlockedUntil.Clear();
 
         internal static bool Blocks(Player sender)

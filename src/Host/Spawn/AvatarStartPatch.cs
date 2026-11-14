@@ -30,7 +30,7 @@ namespace LateJoin.Host.Spawn
                 __instance.StartCoroutine(ReleaseForOtherJoiners(__instance, owner.ActorNumber));
 
             // P3 / audit [20]: no host-local AddToStatsManagerForced here. The steamID must only come from the owner's
-            // AddToStatsManagerRPC, so every receiver has it before our SetupRPC (SteamIdWait waits for it).
+            // AddToStatsManagerRPC. (Head and tumble SetupRPC carry the avatar view id in this build, not the steamID.)
 
             bool late = lg.Generated || SpawnState.PlayerSpawnRan(lg);
             if (!late) return; // normal flow: Generate() spawns this avatar

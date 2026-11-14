@@ -191,7 +191,8 @@ namespace LateJoin.Host.Steps
                 else
                 {
                     HostHold.Done(token, 0f);
-                    if (end != "finished") Log.Debug($"fog tour for {e.Name} skipped: {end}");
+                    // Info, not Debug: the hold was taken for this, so the log should say why nothing was shown.
+                    if (end != "finished") Log.Info($"fog tour for {e.Name} skipped: {end}");
                 }
             }
         }

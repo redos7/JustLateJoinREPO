@@ -5,7 +5,7 @@ using LateJoin.Core;
 namespace LateJoin.Host.Steps
 {
     // Per-enemy targets and states sent only on a change (so a joiner that arrives later never gets them), after
-    // World.EnemyDespawn (400) and Sticky.Enemies (730). Spawned enemies only: a respawn resends everything live. Every
+    // World.EnemyDespawn (203) and Sticky.Enemies (730). Spawned enemies only: a respawn resends everything live. Every
     // receiver is MasterOnlyRPC and only assigns fields, except where noted; each action reads the host's value when it
     // runs, and a later live send on the same view arrives after it. Target avatars owned by the joiner (it got those
     // live) or by another pending joiner (maybe not on this joiner yet: the receivers would resolve null) are skipped.

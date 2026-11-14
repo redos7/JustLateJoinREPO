@@ -96,7 +96,7 @@ namespace LateJoin.Host.Barriers
         }
     }
 
-    // The steamID becomes known here, from the owner's AddToStatsManagerRPC or the host's early P3 registration.
+    // The steamID becomes known here, from the owner's AddToStatsManagerRPC or vanilla's NetworkManager.OnPlayerEnteredRoom (acs/NetworkManager.cs:236-240).
     [HarmonyPatch(typeof(PlayerAvatar), nameof(PlayerAvatar.AddToStatsManagerForced))]
     internal static class LoadShieldOnId
     {

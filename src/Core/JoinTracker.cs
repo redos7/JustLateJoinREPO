@@ -83,6 +83,8 @@ namespace LateJoin.Core
         /// <summary>Item 5: loading-release re-send rounds in this level, and when the last one ran.</summary>
         internal int WatchdogRounds;
         internal float WatchdogAt = -1f;
+        /// <summary>Item 5: last realtime HostHold still held this joiner's loading screen; -1 when never in this level.</summary>
+        internal float WatchdogHeldAt = -1f;
 
         private readonly HashSet<string> _once = new HashSet<string>();
 
@@ -127,6 +129,8 @@ namespace LateJoin.Core
         private readonly Dictionary<int, JoinEntry> _entries = new Dictionary<int, JoinEntry>();
         /// <summary>Actor -> realtime they reached InScene through the late path, this level only.</summary>
         private readonly Dictionary<int, float> _lateArrivals = new Dictionary<int, float>();
+        /// <summary>Late arrivals of this level whose game came from the menu (not carried over from the previous level).</summary>
+        private readonly HashSet<int> _menuArrivals = new HashSet<int>();
         /// <summary>Audit [5]: actor -> (entered, ModulesReadyRPC seen) for late joiners in this level; kept after they finish joining.</summary>
         private readonly Dictionary<int, (float entered, float ready)> _modulesReadyAt = new Dictionary<int, (float, float)>();
         /// <summary>Realtime the current level scene started (its LevelGenerator appeared).</summary>
@@ -181,6 +185,13 @@ namespace LateJoin.Core
         /// </summary>
         internal static bool AnyUnreported => Entries.Any(e => e.ModulesReadyLevel != LevelSerial && e.Phase < JoinPhase.ModulesReady);
 
+        /// <summary>
+        /// This actor's game loaded the current level's scene straight from the menu (a late join into this level, or into its
+        /// loading), so its scene started with the menu level as levelCurrent. False for a joiner carried over from the
+        /// previous level: the level id reaches it before its scene reloads, like any client.
+        /// </summary>
+        internal static bool ArrivedFromMenu(int actor) => Instance != null && Instance._menuArrivals.Contains(actor);
+
         /// <summary>When this actor arrived through the late path in the current level (realtime), if they did.</summary>
         internal static bool LateArrivalTime(int actor, out float t)
         {
@@ -205,13 +216,22 @@ namespace LateJoin.Core
         /// <summary>A host event at realtime <paramref name="t"/> was delivered to the joiner live (see LiveSince).</summary>
         internal static bool SeenLive(JoinEntry e, float t) => t >= 0f && t >= LiveSince(e);
 
+        /// <summary>
+        /// The host's level is running. gameState.Death is the host PLAYER dying: DeathStart sets it and gameStateDeath puts
+        /// Main back a moment later (acs/GameDirector.cs:423-428, :303-321). The level never stopped, so it counts as Main;
+        /// treating it as "host left the level" closed the room for the reopen delay and dropped held loading screens on
+        /// every host death.
+        /// </summary>
+        internal static bool HostPlaying(GameDirector gd) =>
+            gd != null && (gd.currentState == GameDirector.gameState.Main || gd.currentState == GameDirector.gameState.Death);
+
         /// <summary>Host is in a generated level that is running (not loading, not transitioning).</summary>
         internal static bool HostSteady()
         {
             var lg = LevelGenerator.Instance;
             var gd = GameDirector.instance;
             var rm = RunManager.instance;
-            return lg != null && lg.Generated && gd != null && gd.currentState == GameDirector.gameState.Main && rm != null && !rm.restarting;
+            return lg != null && lg.Generated && HostPlaying(gd) && rm != null && !rm.restarting;
         }
 
         /// <summary>
@@ -225,7 +245,7 @@ namespace LateJoin.Core
             var gd = GameDirector.instance;
             var rm = RunManager.instance;
             return lg != null && lg.Generated && gd != null && rm != null && !rm.restarting
-                   && (gd.currentState == GameDirector.gameState.Start || gd.currentState == GameDirector.gameState.Main);
+                   && (gd.currentState == GameDirector.gameState.Start || HostPlaying(gd));
         }
 
         // ---- signals from TrackerPatches ---------------------------------------------------------
@@ -324,8 +344,10 @@ namespace LateJoin.Core
             e.GeneratedAt = -1f;
             e.WatchdogRounds = 0;
             e.WatchdogAt = -1f;
+            e.WatchdogHeldAt = -1f;
             // Keep the first arrival in this level: host broadcasts after it already reached the joiner's new Main (#8).
             if (!_lateArrivals.ContainsKey(e.Actor)) _lateArrivals[e.Actor] = Time.realtimeSinceStartup;
+            if (!e.CarriedOverLevel) _menuArrivals.Add(e.Actor);
             Advance(e, JoinPhase.InScene);
             if (e.ModulesReadyLevel == LevelSerial) Advance(e, JoinPhase.ModulesReady);
             if (e.GeneratedSeenLevel == LevelSerial) Advance(e, JoinPhase.Generated);
@@ -434,14 +456,16 @@ namespace LateJoin.Core
                 }
 
                 // Audit [2]/[4]/[5]/[8]: their own short clocks, whatever the phase timeout or Excluded flag says. Vanilla offers
-                // 'Press Back to exit' 15 s into Start and 25 s into Load; a phase timeout (60-120 s) is far past both.
+                // 'Press Back to exit' 15 s into Start; a phase timeout (60-240 s) is far past it.
                 EarlyStartRelease(e, now);
                 CheckBlocking(e, now);
 
                 float limit = e.Phase switch
                 {
                     JoinPhase.Entered => Cfg.InSceneTimeout.Value,
-                    JoinPhase.InScene => Cfg.GeneratedTimeout.Value,
+                    // Building the level is the long part and sends nothing until ModulesReady. Field records (Nov 2026):
+                    // median 3 s, but 58, 68 and 119 s on slow machines, the last one 0.7 s short of the old 120 s limit.
+                    JoinPhase.InScene => 2f * Cfg.GeneratedTimeout.Value,
                     JoinPhase.ModulesReady => Cfg.GeneratedTimeout.Value,
                     _ => Cfg.JoinedTimeout.Value,
                 };
@@ -474,14 +498,17 @@ namespace LateJoin.Core
         // ---- item 6 A, audit [2] [5] [7] [9]: blocker kicks -------------------------------------------------
 
         /// <summary>
-        /// Seconds into the waiting clients' loading before the blocker kick may fire. Their 'Press Back to exit' prompt shows
-        /// at 25 s (acs/NetworkManager.cs:186-216); this keeps the kick (and its round trip) clear of it while giving a slow but
-        /// healthy joiner every second up to then.
+        /// Seconds into the level before the blocker kick may fire for a joiner whose scene has not come up in it. The other
+        /// clients are NOT on a loading screen while they wait: the host passes the module barrier (R4 relaxer) and its
+        /// GenerateDone starts everyone (acs/LevelGenerator.cs:2765-2786); their own Generate stays parked at :514 and only
+        /// EnvironmentDirector/PostProcessing/LevelMusic/ConstantMusic.Setup (:519-522) wait for the joiner, i.e. fog,
+        /// grading and music. So no 25 s prompt is at stake, and a joiner caught mid-load by a level change (it must finish
+        /// the old scene, then load the new one) gets this long. It used to be 18-21 s, written for a loading screen that
+        /// this game build does not hold.
         /// </summary>
-        private const float BlockerFloorSeconds = 18f;
-        /// <summary>Latest point (seconds into the waiting clients' loading) the carried-over blocker kick may be put off to,
-        /// so the kick, the leave and its round trip land before their 25 s prompt.</summary>
-        private const float BlockerCeilingSeconds = 21f;
+        private const float BlockerFloorSeconds = 40f;
+        /// <summary>Latest point (seconds into the level) the carried-over blocker kick may be put off to.</summary>
+        private const float BlockerCeilingSeconds = 45f;
         /// <summary>Least time the entry must be seen as the sole blocker before the kick (one frame is not enough evidence).</summary>
         private const float BlockerMinSeconds = 1.5f;
 
@@ -493,12 +520,12 @@ namespace LateJoin.Core
         /// (:2862-2870), so only its leaving frees them. The host's list matches every client's (same AllBuffered RPCs); the
         /// host itself is already past the barrier (R4 relaxer), hence lg.State > ModuleSpawnRemote.
         /// Who waits: for a joiner that was in the room for this level's Generate (carried over, or entered before the host
-        /// was generated), every other non-host client that already reported (they sit in gameState.Load); Excluded or not
-        /// (audit [2]). For a joiner that entered a running level, any later joiner whose ModulesReadyRPC came after it
+        /// was generated), every other non-host client that already reported (they play without fog, grading and music);
+        /// Excluded or not (audit [2]). For a joiner that entered a running level, any later joiner whose ModulesReadyRPC came after it
         /// entered (audit [5]: that Generate never runs the fog, grading and music setup). Those are not on a loading screen
         /// (their start comes from the host's buffered GenerateDone), so this case still needs the entry to have timed out.
-        /// <paramref name="waitersSince"/> is when the waiting clients' loading started; <paramref name="loading"/> says
-        /// whether the waiters are on a loading screen (vanilla's 25 s prompt applies).
+        /// <paramref name="waitersSince"/> is when the waiting clients' level started; <paramref name="loading"/> says
+        /// whether the entry was in the room for this level's Generate (every settled client waits, on the fixed clock).
         /// </summary>
         private bool IsBlocking(JoinEntry e, out float waitersSince, out int waiters, out bool loading)
         {
@@ -559,8 +586,8 @@ namespace LateJoin.Core
             float kickAt = e.BlockingSince + Cfg.BlockingGrace;
             if (loading)
             {
-                // Not before 18 s into their loading (a slow healthy joiner gets every second up to then), not after 21 s
-                // (the kick must clear their 25 s prompt), but always after a short confirmation of the sole-blocker state.
+                // Not before BlockerFloorSeconds into the level (a joiner caught mid-load gets that long), not after
+                // BlockerCeilingSeconds, but always after a short confirmation of the sole-blocker state.
                 kickAt = Mathf.Min(Mathf.Max(kickAt, waitersSince + BlockerFloorSeconds), waitersSince + BlockerCeilingSeconds);
                 kickAt = Mathf.Max(kickAt, e.BlockingSince + BlockerMinSeconds);
             }
@@ -614,6 +641,10 @@ namespace LateJoin.Core
         {
             if (!Cfg.LoadingWatchdog.Value || e.Phase < JoinPhase.InScene || e.LevelSerial != LevelSerial || e.WatchdogRounds >= WatchdogMaxRounds) return;
             if (e.WatchdogAt >= 0f && now - e.WatchdogAt < WatchdogGap) return;
+            // A held screen is not stuck, and it needs the same time again after the release: the held P6 has only just
+            // gone out (field log 2026-11-12: two rounds fired in the frame of the release, 8 and 10 needless lends).
+            if (Host.Barriers.HostHold.Holding(e)) { e.WatchdogHeldAt = now; return; }
+            if (e.WatchdogHeldAt >= 0f && now - e.WatchdogHeldAt < WatchdogAfterOwnDone) return;
             bool due = e.OwnLoadDoneAt >= 0f
                 ? now - e.OwnLoadDoneAt > WatchdogAfterOwnDone
                 : e.GeneratedAt >= 0f && now - e.GeneratedAt > WatchdogWithoutOwnDone;
@@ -621,10 +652,9 @@ namespace LateJoin.Core
             var gd = GameDirector.instance;
             var lg = LevelGenerator.Instance;
             var rm = RunManager.instance;
-            if (gd == null || lg == null || rm == null || rm.restarting || gd.currentState != GameDirector.gameState.Main) return;
+            if (gd == null || lg == null || rm == null || rm.restarting || !HostPlaying(gd)) return;
             var lvl = lg.Level;
             if (lvl == null || !(SemiFunc.RunIsLevel(lvl) || SemiFunc.IsLevelShop(lvl) || SemiFunc.IsLevelArena(lvl))) return;
-            if (Host.Barriers.HostHold.Holding(e)) return;
 
             e.WatchdogRounds++;
             e.WatchdogAt = now;
@@ -765,6 +795,7 @@ namespace LateJoin.Core
         {
             LevelSerial++;
             _lateArrivals.Clear();
+            _menuArrivals.Clear();
             _modulesReadyAt.Clear();
             _levelStartAt = Time.realtimeSinceStartup;
             foreach (var e in _entries.Values)
@@ -787,6 +818,7 @@ namespace LateJoin.Core
                 e.HeldStartAt = -1f;
                 e.WatchdogRounds = 0;
                 e.WatchdogAt = -1f;
+                e.WatchdogHeldAt = -1f;
                 // Excluded stays (no new timeouts for a joiner that already timed out); it still keeps the room closed
                 // until it reports ModulesReady (#13). EnterInScene clears it once they show progress. Exception: one that
                 // was already playing the last level (only its Joined signal was missing) gets a fresh start, so a slow
@@ -830,6 +862,7 @@ namespace LateJoin.Core
             if (otherPlayer != null)
             {
                 _lateArrivals.Remove(otherPlayer.ActorNumber);
+                _menuArrivals.Remove(otherPlayer.ActorNumber);
                 _modulesReadyAt.Remove(otherPlayer.ActorNumber);
             }
         }
@@ -844,7 +877,9 @@ namespace LateJoin.Core
         {
             _entries.Clear();
             _lateArrivals.Clear();
+            _menuArrivals.Clear();
             _modulesReadyAt.Clear();
+            ModChannel.ModdedActors.Clear();
             JoinDiagnostics.OnRoomChanged();
         }
 
@@ -857,7 +892,9 @@ namespace LateJoin.Core
         {
             _entries.Clear();
             _lateArrivals.Clear();
+            _menuArrivals.Clear();
             _modulesReadyAt.Clear();
+            ModChannel.ModdedActors.Clear();
             JoinDiagnostics.OnRoomChanged();
         }
         public void OnJoinRoomFailed(short returnCode, string message) { }

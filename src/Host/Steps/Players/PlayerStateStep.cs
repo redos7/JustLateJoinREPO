@@ -46,20 +46,19 @@ namespace LateJoin.Host.Steps
             Net.Rpc(h.photonView, "UpdateHealthRPC", e.Player, h.health, h.maxHealth, false, false);
         }
 
-        // E-P1: PlayerDeathRPC is All and not buffered (acs/PlayerAvatar.cs:1553). On the joiner PlayerDeathDone calls
-        // playerDeathHead.Trigger() after setting isDisabled (:1618, :1644); an unlinked head throws there and the avatar
-        // stays a permanent ghost, and ReviveRPC refuses a headless avatar later (:1745-1749), so a revived player would
-        // stay dead (and, on a vanilla joiner, muted) there. Only send when the joiner provably has the head linked.
+        // E-P1: PlayerDeathRPC is All and not buffered. On the joiner PlayerDeathDone null-guards the head in this build
+        // (acs/PlayerAvatar.cs:1662-1665), but ReviveRPC still refuses a headless avatar (:1766-1769) before it moves the
+        // voice back (:1808-1812), so a revived player would stay dead (and, on a vanilla joiner, muted) there. Only send
+        // when the joiner provably has the head linked (the host's SetupRPC carried this avatar's view id).
         private static void Death(PlayerAvatar a, JoinEntry e)
         {
             if (a == null || !a.deadSet || PlayerLinks.OwnedBy(a, e.Player)) return;
-            // Item 10: per joiner. After a link repair only joiners whose cache held the repaired SetupRPC have the head.
             bool linked = PlayerLinks.HeadLinked(a, e);
             // Audit [32]: the receiver has no deadSet guard, so a death the joiner already got live would play twice.
             // Marked by RecordPlayerDeath; no mark = not provably live = replay. Conservative: a host-started death run
             // locally just before the join event arrived may still replay once (double buildup sound), never the reverse.
-            // Item 10: a live death on an unlinked head threw there too (ghost), so with the repair on that case falls
-            // through to the park below.
+            // Item 10: a live death on an unlinked head still cannot be undone there, so with the switch on that case
+            // falls through to the park below.
             if (WorldSync.SeenLive(e, a, "death") && (linked || !Cfg.HeadSetupRepair.Value)) return;
             if (!linked)
             {

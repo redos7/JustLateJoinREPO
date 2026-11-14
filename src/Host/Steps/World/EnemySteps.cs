@@ -10,7 +10,7 @@ namespace LateJoin.Host.Steps
     internal sealed class WorldEnemyDespawnStep : ICatchUpStep
     {
         public CatchUpStage Stage => CatchUpStage.Generated;
-        public int Order => 400;
+        public int Order => 203; // early: see World.ValuableValues
         public string Name => "World.EnemyDespawn";
 
         public IEnumerable<Action> Build(JoinEntry e)

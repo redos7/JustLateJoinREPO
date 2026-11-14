@@ -4,7 +4,7 @@ using LateJoin.Core;
 
 namespace LateJoin.Host.Steps
 {
-    // §11.4: per-enemy state the Enemy serializer does not carry. Runs after World.EnemyDespawn (400), and only for
+    // §11.4: per-enemy state the Enemy serializer does not carry. Runs after World.EnemyDespawn (203), and only for
     // spawned enemies (Banger heads: all of them). All receivers are MasterOnlyRPC and mostly set colliders, flags or timers
     // on the joiner. Exceptions: [23] can spawn the Spewer jaw (SpawnPlayerJaw skips a victim that already has one) and
     // [33] SetHeadRPC Destroys the non-chosen heads (idempotent).

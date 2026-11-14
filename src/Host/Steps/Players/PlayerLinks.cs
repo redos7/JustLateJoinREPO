@@ -10,20 +10,18 @@ using UnityEngine;
 
 namespace LateJoin.Host.Steps
 {
-    // A joiner links another player's death head / tumble only through the host's buffered SetupRPC(steamID),
-    // which it matches against PlayerList. A null or stale steamID makes the joiner SetActive(false) the object,
-    // and then PlayerDeathRPC (E-P1) throws in PlayerDeathDone and TumbleSetRPC (E-P3) throws on a null playerAvatar.
-    // The host cannot ask the joiner, so it records the steamID it actually sent: Setup() sends SetupRPC and calls
-    // SetupDone() in the same frame (acs/PlayerDeathHead.cs:409-412, acs/PlayerTumble.cs:142-145).
-    // The joiner always has the avatar's steamID first: the host only knows a steamID after the owner's
-    // AddToStatsManagerRPC (AllBuffered) reached the server, so it sits earlier in the room cache.
+    // A joiner links another player's death head / tumble only through the host's buffered SetupRPC(int avatarViewID)
+    // (this build: acs/PlayerDeathHead.cs:411, :1789-1813; acs/PlayerTumble.cs:144, :181-201). The receiver resolves the
+    // avatar with PhotonView.Find and SetActive(false)s the object when it finds none or its owner left the room. The
+    // avatar's 202 always sits before that SetupRPC in the room cache (the owner instantiates its avatar, then the host
+    // reacts to it), so every joiner links what the host linked. The host cannot ask the joiner, so it records the avatar
+    // view id it actually sent: Setup() sends SetupRPC and calls SetupDone() in the same frame. The steamID no longer
+    // plays any part in linking (older builds sent SetupRPC(string steamID); the old id-based repair is gone).
     internal static class PlayerLinks
     {
-        private static readonly Dictionary<int, string> HeadSteamId = new Dictionary<int, string>();
-        private static readonly Dictionary<int, string> TumbleSteamId = new Dictionary<int, string>();
+        private static readonly Dictionary<int, int> HeadAvatarView = new Dictionary<int, int>();
+        private static readonly Dictionary<int, int> TumbleAvatarView = new Dictionary<int, int>();
         private static readonly Dictionary<int, float> DeathSentAt = new Dictionary<int, float>();
-        /// <summary>Item 10: head instance id -> realtime the host re-buffered a corrected SetupRPC for it (this level).</summary>
-        private static readonly Dictionary<int, float> RepairedAt = new Dictionary<int, float>();
 
         static PlayerLinks()
         {
@@ -32,22 +30,23 @@ namespace LateJoin.Host.Steps
 
         private static void Clear()
         {
-            HeadSteamId.Clear();
-            TumbleSteamId.Clear();
+            HeadAvatarView.Clear();
+            TumbleAvatarView.Clear();
             DeathSentAt.Clear();
-            RepairedAt.Clear();
         }
+
+        private static int AvatarViewId(PlayerAvatar a) => a != null && a.photonView != null ? a.photonView.ViewID : 0;
 
         internal static void RecordHead(PlayerDeathHead h)
         {
             if (h == null || h.playerAvatar == null) return;
-            HeadSteamId[h.GetInstanceID()] = h.playerAvatar.steamID;
+            HeadAvatarView[h.GetInstanceID()] = AvatarViewId(h.playerAvatar);
         }
 
         internal static void RecordTumble(PlayerTumble t)
         {
             if (t == null || t.playerAvatar == null) return;
-            TumbleSteamId[t.GetInstanceID()] = t.playerAvatar.steamID;
+            TumbleAvatarView[t.GetInstanceID()] = AvatarViewId(t.playerAvatar);
         }
 
         private static bool? _headHooked, _tumbleHooked;
@@ -66,78 +65,32 @@ namespace LateJoin.Host.Steps
             return cache.Value;
         }
 
-        /// <summary>The joiner has this avatar's death head linked (so PlayerDeathDone will not throw there).</summary>
+        /// <summary>The joiner has this avatar's death head linked (the host sent SetupRPC with this avatar's view id).</summary>
         internal static bool HeadLinked(PlayerAvatar a)
         {
-            if (a == null || string.IsNullOrEmpty(a.steamID)) return false;
+            int view = AvatarViewId(a);
+            if (view == 0) return false;
             var h = a.playerDeathHead;
             if (h == null || h.photonView == null || h.playerAvatar != a) return false;
             if (!Hooked(typeof(PlayerDeathHead), typeof(RecordDeathHeadSetup), ref _headHooked)) return h.setup;
-            return HeadSteamId.TryGetValue(h.GetInstanceID(), out var sent) && sent == a.steamID;
+            return HeadAvatarView.TryGetValue(h.GetInstanceID(), out var sent) && sent == view;
         }
 
         /// <summary>
-        /// Item 10: <see cref="HeadLinked(PlayerAvatar)"/> for one joiner. After a repair (<see cref="TryRepairHead"/>) only a
-        /// joiner whose room cache already held the corrected SetupRPC has the head: one that was in the room before got the
-        /// bad copy (live or cached), which SetActive(false)s the head there (acs/PlayerDeathHead.cs:1795-1807), and the
-        /// corrected live copy cannot set an inactive head up again (StartCoroutine on an inactive object does nothing).
-        /// The server snapshots the cache when the joiner joins, which the host learns half a round trip later; the repair
-        /// reached the server half a round trip after RepairedAt. So EnteredAt must be later than RepairedAt plus one round
-        /// trip (2x margin, at least 0.5 s). A carried-over joiner entered in an earlier level and fails the test, as it should.
-        /// Only for sends targeted at <paramref name="e"/>; broadcasts (RejoinDeath) keep the global test.
+        /// <see cref="HeadLinked(PlayerAvatar)"/> for one joiner. The link no longer depends on anything a joiner can miss
+        /// (the view id is fixed and the avatar's 202 is cached first), so this is the global test.
         /// </summary>
-        internal static bool HeadLinked(PlayerAvatar a, JoinEntry e)
-        {
-            if (!HeadLinked(a)) return false;
-            if (e == null || !RepairedAt.TryGetValue(a.playerDeathHead.GetInstanceID(), out float at)) return true;
-            float margin = 0.5f;
-            try { margin = Mathf.Max(0.5f, 2f * PhotonNetwork.GetPing() / 1000f); } catch { }
-            return e.EnteredAt > at + margin;
-        }
-
-        /// <summary>
-        /// Item 10 repair (Cfg.HeadSetupRepair): the host's buffered SetupRPC for <paramref name="a"/>'s head carried another
-        /// id than the avatar has now (SteamIdWait let a death through without an id, or the switch was off then). Replaces the
-        /// host's cached copy by one with the real id, so every later joiner links the head (it sits behind the owner's
-        /// AddToStatsManagerRPC in the cache). Players in the room get the corrected copy live. They all got the bad one, so
-        /// their head is either inactive (no avatar matched; this links the avatar to it, Unity refuses the coroutine, nothing
-        /// throws, and a later PlayerDeathDone/ReviveRPC there finds a head instead of throwing/refusing) or was linked by a
-        /// null id to an avatar without an id (this links the right one). Normal games never get here: the recorded id equals
-        /// the avatar's id unless a SetupRPC went out before the owner's AddToStatsManagerRPC.
-        /// Deviation from the plan: no make-before-break re-instantiate for living players. A new head would lose its owner's
-        /// cosmetics (the owner sends them once, from its own setup) and the destroy reaches every client; this re-buffer
-        /// gives later joiners the same result for living and dead players alike.
-        /// </summary>
-        internal static void TryRepairHead(PlayerAvatar a)
-        {
-            try
-            {
-                if (!Net.IsHost || Cfg.HeadSetupRepair == null || !Cfg.HeadSetupRepair.Value || a == null || string.IsNullOrEmpty(a.steamID)) return;
-                var h = a.playerDeathHead;
-                if (h == null || h.playerAvatar != a) return;
-                var pv = h.photonView;
-                if (pv == null || pv.ViewID == 0 || !pv.IsMine) return;
-                int id = h.GetInstanceID();
-                // No record: vanilla has not sent SetupRPC for this head yet (it will carry the right id), or the hook is off.
-                if (!HeadSteamId.TryGetValue(id, out var sent) || sent == a.steamID) return;
-                // Host copies only: the head's 202 and other senders' entries stay.
-                Net.RemoveHostBuffered(pv.ViewID, "SetupRPC");
-                if (!Net.RpcBufferedOthers(pv, "SetupRPC", a.steamID)) return;
-                HeadSteamId[id] = a.steamID;
-                RepairedAt[id] = Time.realtimeSinceStartup;
-                Log.Info($"re-sent {a.playerName}'s death head link with their player id (the cached one had \"{sent ?? "null"}\"); later joiners get it");
-            }
-            catch (Exception e) { Log.Warn("death head link repair failed: " + e.GetBaseException().Message); }
-        }
+        internal static bool HeadLinked(PlayerAvatar a, JoinEntry e) => HeadLinked(a);
 
         /// <summary>The joiner has this avatar's tumble linked (tumble.playerAvatar set there).</summary>
         internal static bool TumbleLinked(PlayerAvatar a)
         {
-            if (a == null || string.IsNullOrEmpty(a.steamID)) return false;
+            int view = AvatarViewId(a);
+            if (view == 0) return false;
             var t = a.tumble;
             if (t == null || t.photonView == null || t.playerAvatar != a) return false;
             if (!Hooked(typeof(PlayerTumble), typeof(RecordTumbleSetup), ref _tumbleHooked)) return t.setup;
-            return TumbleSteamId.TryGetValue(t.GetInstanceID(), out var sent) && sent == a.steamID;
+            return TumbleAvatarView.TryGetValue(t.GetInstanceID(), out var sent) && sent == view;
         }
 
         internal static void MarkDeathSent(int actor) => DeathSentAt[actor] = Time.realtimeSinceStartup;
@@ -218,20 +171,6 @@ namespace LateJoin.Host.Steps
         private static void Postfix(PlayerDeathHead __instance)
         {
             if (Net.IsHost) PlayerLinks.RecordHead(__instance);
-        }
-    }
-
-    // Item 10: the owner's id arrives (AddToStatsManagerRPC -> AddToStatsManagerForced, acs/PlayerAvatar.cs:573-605) after a
-    // SetupRPC already went out without it. (No repair call in RecordDeathHeadSetup: SetupRPC and SetupDone run in one
-    // frame with the same steamID, so the record there always matches.)
-    [HarmonyPatch(typeof(PlayerAvatar), nameof(PlayerAvatar.AddToStatsManagerForced))]
-    internal static class RepairDeathHeadOnId
-    {
-        [HarmonyPostfix]
-        [HarmonyWrapSafe]
-        private static void Postfix(PlayerAvatar __instance)
-        {
-            if (Net.IsHost) PlayerLinks.TryRepairHead(__instance);
         }
     }
 

@@ -79,6 +79,8 @@ namespace LateJoin.Host.Cache
             if (!__result || !Net.IsHost) return;
             try { InstantiateRecorder.Record(PhotonNetwork.SendInstantiateEvHashtable); }
             catch (Exception e) { Log.Debug("instantiate record failed: " + e.GetBaseException().Message); }
+            try { if (LevelCacheWipe.OldSceneEnding) LevelCacheWipe.Uncache(PhotonNetwork.SendInstantiateEvHashtable); }
+            catch (Exception e) { Log.Debug("outro instantiate cache removal failed: " + e.GetBaseException().Message); }
         }
     }
 }

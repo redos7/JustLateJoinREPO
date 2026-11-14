@@ -86,7 +86,7 @@ namespace LateJoin.Host.Barriers
                 var rm = RunManager.instance;
                 if (gd == null || lg == null || rm == null || rm.restarting) return false;
                 // In the host's Start every owner's own live send releases the joiner anyway.
-                if (gd.currentState != GameDirector.gameState.Main) return false;
+                if (!JoinTracker.HostPlaying(gd)) return false;
                 var lvl = lg.Level;
                 if (lvl == null || !(SemiFunc.RunIsLevel(lvl) || SemiFunc.IsLevelShop(lvl) || SemiFunc.IsLevelArena(lvl))) return false;
                 var host = PlayerAvatar.instance;
@@ -185,8 +185,20 @@ namespace LateJoin.Host.Barriers
         // at 25: acs/GameDirector.cs:541-551, acs/NetworkManager.cs:209-216). Audit [12]: GeneratedAt is when the joiner's
         // signal reached the host, one way after its SetStart, and the release needs another one way back, so the round trip
         // (host and joiner to the server) is taken off, and the cap leaves room for frame hitches.
-        private static float Deadline(JoinEntry e) =>
-            e.GeneratedAt + Mathf.Max(0f, Mathf.Clamp(Cfg.HoldMaxSeconds.Value, 0f, MaxHoldSeconds) - RoundTripSeconds(e));
+        // A late joiner already has the cached GenerateDone, so it often becomes Generated in the very call that makes its
+        // local setup ready and never sends LevelGenerator.PlayerSpawnedRPC (only sent while !Generated,
+        // acs/PlayerAvatar.cs:739-786). The host's first Generated signal is then the joiner's own loading-done RPC, one
+        // animation after its SetStart (field records: 71 of 190 joins, Generated 4.2-4.6 s after ModulesReady). Counting
+        // the hold from that signal put the release up to 14.3 s after SetStart, 0.7 s before the prompt. So the clock
+        // starts at the joiner's SetStart: its loading-done minus the animation length, when that is earlier.
+        private const float LoadingAnimationSeconds = 4.2f;
+
+        private static float Deadline(JoinEntry e)
+        {
+            float start = e.GeneratedAt;
+            if (e.OwnLoadDoneAt >= 0f) start = Mathf.Min(start, e.OwnLoadDoneAt - LoadingAnimationSeconds);
+            return start + Mathf.Max(0f, Mathf.Clamp(Cfg.HoldMaxSeconds.Value, 0f, MaxHoldSeconds) - RoundTripSeconds(e));
+        }
 
         /// <summary>Host ping plus the joiner's own ping (PlayerAvatar.playerPing, synced in its serialization, acs/PlayerAvatar.cs:2190/2274).</summary>
         private static float RoundTripSeconds(JoinEntry e)
@@ -242,7 +254,7 @@ namespace LateJoin.Host.Barriers
             else if (e.Excluded) why = "joiner timed out";
             else if (e.Attempt != h.Attempt) why = "joiner reached a newer scene";
             else if (JoinTracker.Get(e.Actor) != e) why = "joiner finished joining";
-            else if (gd == null || gd.currentState != GameDirector.gameState.Main || rm == null || rm.restarting) why = "host left the level";
+            else if (!JoinTracker.HostPlaying(gd) || rm == null || rm.restarting) why = "host left the level";
             else if (e.GeneratedAt >= 0f && now >= Deadline(e)) why = h.Outstanding > 0 ? $"deadline ({h.Outstanding} unfinished)" : "deadline";
             else if (h.StageEnded && h.Outstanding == 0 && now >= h.SettleUntil && !DeathJustSent(e, now))
                 why = h.Work.Count == 0 ? "nothing to do" : "catch-up done";

@@ -92,6 +92,15 @@ namespace LateJoin.Host.Gate
                 if (_steadySince < 0f || Time.realtimeSinceStartup - _steadySince < delay) { reason = "level settling"; return false; }
 
                 if (Cfg.CloseWhenAllDead.Value && rm.allPlayersDead) { reason = "all players dead"; return false; } // G9
+                // The truck screen is locked for departure (everyone typed in, or the slackers are being destroyed): the level
+                // change follows within seconds (acs/TruckScreenText.cs:546-600, :1123-1162). In the truck and the shop nothing
+                // else closes the room before ChangeLevel, and a joiner who enters now loads this scene from the cache, then
+                // Reload, then the next level, while every other client's level setup waits for it (field log 2026-11-12: a
+                // joiner entered the shop 1 s before the level changed).
+                var ts = TruckScreenText.instance;
+                if (ts != null && (ts.playerChatBoxState == TruckScreenText.PlayerChatBoxState.LockedStartingTruck
+                                   || ts.playerChatBoxState == TruckScreenText.PlayerChatBoxState.LockedDestroySlackers))
+                { reason = "the truck is leaving"; return false; }
                 if (scene == "level")
                 {
                     var rd = RoundDirector.instance;

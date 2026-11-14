@@ -49,6 +49,9 @@ namespace LateJoin.Core
         internal static bool Send(Kind kind, object payload, Player target) =>
             Net.RawEvent(EventCode, new object[] { Magic, (byte)kind, payload }, target);
 
+        /// <summary>Host: actors of this room that sent the hello. Outlives the JoinEntry (removed at Joined); cleared with the room.</summary>
+        internal static readonly HashSet<int> ModdedActors = new HashSet<int>();
+
         /// <summary>Client -> master kind: "I run the mod" (Client/ModdedHello). Not in <see cref="Kind"/>: it never goes host -> client.</summary>
         internal const byte ClientModdedKind = 64;
 
@@ -61,6 +64,7 @@ namespace LateJoin.Core
                 {
                     if (ev.CustomData is object[] hello && hello.Length == 3 && hello[0] is string t && t == Magic && hello[1] is byte hk && hk == ClientModdedKind)
                     {
+                        ModdedActors.Add(ev.Sender);
                         var e = JoinTracker.Get(ev.Sender);
                         if (e != null && !e.Modded)
                         {

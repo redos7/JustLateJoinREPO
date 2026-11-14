@@ -49,7 +49,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - `RpcsPerFrame`: how many catch-up messages are sent per frame. Lower it if the host hitches when someone joins.
 - `InSceneTimeoutSeconds`, `GeneratedTimeoutSeconds`, `JoinedTimeoutSeconds`: how long a joiner may take at each stage of loading.
 - `TimeoutAction`: `Exclude` stops waiting for a stuck joiner and lets everyone else carry on. `Kick` also kicks them.
-- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a joiner that keeps every other player's level setup from finishing. One whose game never came up in the new level is kicked before the others' "stuck in loading" prompt; one that is still loading, just slowly, is only kicked after it times out.
+- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a joiner that keeps every other player's level setup from finishing. One whose game never came up in the new level is kicked 40-45 seconds into it (until then the others play without fog and music); one that is still loading, just slowly, is only kicked after it times out.
 - `IgnorePendingInArenaAndTruck` (in Advanced): the arena result and the truck's departure don't wait for late joiners who are still loading or timed out.
 
 **Vanilla** (host; catch-up for joiners who do NOT have the mod)

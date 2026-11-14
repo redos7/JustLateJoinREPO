@@ -58,6 +58,10 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> GrabUpgrades;
         internal static ConfigEntry<bool> EnemyTargetCache;
         internal static ConfigEntry<bool> TumbleRefresh;
+        internal static ConfigEntry<bool> VoiceMixerRepair;
+        internal static ConfigEntry<bool> HotbarGuard;
+        internal static ConfigEntry<bool> AvoidBadServers;
+        internal static ConfigEntry<string> AvoidServers;
         internal static ConfigEntry<bool> LoadingWatchdog;
 
         internal static ConfigEntry<bool> ClientFixes;
@@ -92,12 +96,16 @@ namespace LateJoin.Core
                 "Host: close the game while a joiner is still loading, then reopen. Stops one slow joiner from stalling another. A joiner that has not built its level yet keeps the game closed even when this is off.");
             ReopenDelaySeconds = c.Bind("Join", "ReopenDelaySeconds", 3f,
                 "Host: seconds to wait after a level is fully generated before it becomes joinable.");
+            AvoidBadServers = c.Bind("Join", "AvoidBadServers", true,
+                "Host: when you create a public lobby and Photon puts it on a game server where joining players kept losing their connection in your earlier lobbies (see BepInEx/JustLateJoin/servers.txt), ask Photon for another server, up to 5 times. Needs Debug.JoinRecordFile.");
+            AvoidServers = c.Bind("Join", "AvoidServers", "",
+                "Host: Photon game servers to refuse for a new public lobby, whatever their record: address prefixes separated by commas, for example 80.240.97 (a whole subnet) or 80.240.97.59 (one server). Empty = none.");
             LockToggleKey = c.Bind("Join", "LockToggleKey", KeyCode.None,
                 "Host: key that locks/unlocks late joining for the current run. None = no key.");
             KickBlockingJoiner = c.Bind("Join", "KickBlockingJoiner", true,
-                "Host: kick a joiner that never reported its level modules while it alone holds other players' level setup (their loading screen, or fog and music), or once it timed out without building the level (it keeps the game closed and would stall the next level).");
+                "Host: kick a joiner that never reported its level modules while it alone holds other players' level setup (fog, colour grading and music), or once it timed out without building the level (it keeps the game closed and would stall the next level).");
             BlockingGraceSeconds = c.Bind("Join", "BlockingGraceSeconds", 8f,
-                "Host: seconds a joiner may hold the other players' level setup on its own before KickBlockingJoiner removes it (at most 12). A joiner whose scene never came up in this level is kicked 18-21 s into the others' loading (vanilla offers 'Press Back to exit' at 25 s); one that is still building the level, or only holds their fog and music, is kicked only after it timed out.");
+                "Host: seconds a joiner may hold the other players' level setup on its own before KickBlockingJoiner removes it (at most 12). A joiner whose scene never came up in this level is kicked 40-45 s into it (the others play without fog and music until then); one that is still building the level is kicked only after it timed out.");
             EarlyStartRelease = c.Bind("Join", "EarlyStartRelease", true,
                 "Host: when only a loading joiner's avatar keeps everyone on the level-start loading screen, mark its loading as done after a few seconds (vanilla offers 'Press Back to exit' 15 s in). Off = only after the joiner timed out.");
 
@@ -111,7 +119,7 @@ namespace LateJoin.Core
             InSceneTimeout = c.Bind("Advanced", "InSceneTimeoutSeconds", 120f,
                 "Host: seconds a joiner may take to load the scene before the timeout action.");
             GeneratedTimeout = c.Bind("Advanced", "GeneratedTimeoutSeconds", 120f,
-                "Host: seconds a joiner may take to build the level after loading the scene.");
+                "Host: seconds a joiner may take to build the level after loading the scene. The building phase itself gets twice this (it has no progress signal; slow machines need up to 2 minutes).");
             JoinedTimeout = c.Bind("Advanced", "JoinedTimeoutSeconds", 60f,
                 "Host: seconds a joiner may take to finish joining after the level is built.");
             OnTimeout = c.Bind("Advanced", "TimeoutAction", TimeoutAction.Exclude,
@@ -147,6 +155,10 @@ namespace LateJoin.Core
                 "Host: cache enemy target registration so a vanilla joiner's enemies know the players already here.");
             TumbleRefresh = c.Bind("Vanilla", "TumbleRefresh", true,
                 "Host: refresh other players' tumble launch level for a vanilla joiner (cosmetic).");
+            VoiceMixerRepair = c.Bind("Vanilla", "VoiceMixerRepair", true,
+                "Host: make sure a vanilla joiner hears players who joined earlier in the same level (re-applies their voice with a hidden revive message).");
+            HotbarGuard = c.Bind("Vanilla", "HotbarGuard", true,
+                "Host: a joiner without the mod cannot use the hotbar in the level they joined into (the item stays in their hand). Their hotbar slots usually fail to register on a late join, and an item put into such a slot disappears until the next level. Off = vanilla behaviour.");
             LoadingWatchdog = c.Bind("Vanilla", "LoadingWatchdog", true,
                 "Host: re-send the other players' 'loading done' messages (at most twice) to a joiner whose loading screen seems stuck.");
 

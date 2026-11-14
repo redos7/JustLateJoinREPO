@@ -84,7 +84,9 @@ namespace LateJoin.Core
             switch (e.Phase)
             {
                 case JoinPhase.InScene: Queue(e, CatchUpStage.InScene, 0f); break;
-                case JoinPhase.Generated: Queue(e, CatchUpStage.Generated, 1f); break;
+                // The 1 s lets the joiner's level, map and head links settle after its Generated. When the signal is its own
+                // loading-done RPC (a whole loading animation after it became Generated), that time has long passed.
+                case JoinPhase.Generated: Queue(e, CatchUpStage.Generated, e.OwnLoadDoneAt >= 0f ? 0f : 1f); break;
                 case JoinPhase.Joined: Queue(e, CatchUpStage.Joined, 0f); break;
             }
         }

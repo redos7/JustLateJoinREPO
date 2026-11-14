@@ -264,7 +264,7 @@ namespace LateJoin.Host.Steps
     }
 
     // [29] The sticky TooBig/TooFull message of a valuable box (ScreenMessageRPC(int, int), no sender check,
-    // acs/ItemValuableBox.cs:918). World.ItemSticky (520) replays UpdateValueRPC, which sets showValueDelayTimer = 1.3 s
+    // acs/ItemValuableBox.cs:918). World.ItemSticky (206) replays UpdateValueRPC, which sets showValueDelayTimer = 1.3 s
     // (:884-892); ShowValueDelayLogic (:992-1006) then writes the value over the screen. A box that replay touched gets
     // its message 3 s after it (margin for a joiner still hitching after generation); the others are sent at once, and
     // the wait only happens when some box needs it. Plays soundMessageError once. Last in this range, so the wait holds
