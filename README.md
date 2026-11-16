@@ -71,6 +71,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
   | `TumbleRefresh` | Tumble sound |
   | `EnemyTargetCache` | Enemy tracking |
   | `LoadingWatchdog` | Re-releasing a stuck loading screen |
+  | `GhostRepair` | Removing a leftover object a player still has after it is gone for everyone else |
 
 **Client**
 - `Fixes`: fixes that help when this machine joins someone else's game late. These include the loading screen, grab strength, the hotbar, name tags, the results screen, and retrying a join that hit a briefly closed game.
