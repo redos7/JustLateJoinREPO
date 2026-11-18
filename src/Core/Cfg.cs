@@ -64,6 +64,8 @@ namespace LateJoin.Core
         internal static ConfigEntry<string> AvoidServers;
         internal static ConfigEntry<bool> LoadingWatchdog;
         internal static ConfigEntry<bool> GhostRepair;
+        internal static ConfigEntry<bool> QuietLateRpcs;
+        internal static ConfigEntry<bool> SpeechSynthGuard;
 
         internal static ConfigEntry<bool> ClientFixes;
         internal static ConfigEntry<bool> Verbose;
@@ -169,6 +171,10 @@ namespace LateJoin.Core
                 "Fixes that help this machine when it joins someone else's game late (the host does not need them, but they make joining smoother). Restart required.");
             IgnorePendingInArenaAndTruck = c.Bind("Advanced", "IgnorePendingInArenaAndTruck", true,
                 "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out.");
+            QuietLateRpcs = c.Bind("Debug", "QuietLateRpcs", true,
+                "Host: do not log the game's 'this PhotonView does not exist' warning for messages about an object the host destroyed earlier in this level (players' games send them before the destroy reaches them). One summary line per level instead.");
+            SpeechSynthGuard = c.Bind("Debug", "SpeechSynthGuard", true,
+                "This machine: stop the text-to-speech 'IndexOutOfRangeException: index + length > size' error (a bug in the game's speech library) by clamping its buffer clear. Restart required.");
             Verbose = c.Bind("Debug", "VerboseLogging", false,
                 "Log every catch-up step.");
             JoinDiagnostics = c.Bind("Debug", "JoinDiagnostics", true,

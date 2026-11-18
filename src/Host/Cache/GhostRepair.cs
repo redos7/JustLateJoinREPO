@@ -37,13 +37,14 @@ namespace LateJoin.Host.Cache
 
         private static void Reset()
         {
+            FlushQuieted();
             Destroyed.Clear();
             Told.Clear();
         }
 
         internal static void NoteDestroyed(PhotonView pv)
         {
-            if (!Net.IsHost || !Cfg.GhostRepair.Value || pv == null || pv.ViewID <= 0) return;
+            if (!Net.IsHost || !(Cfg.GhostRepair.Value || Cfg.QuietLateRpcs.Value) || pv == null || pv.ViewID <= 0) return;
             if (ConnectionHandler.AppQuits || !PhotonNetwork.IsMessageQueueRunning || !JoinTracker.HostSteady()) return;
             if (Destroyed.Count >= MaxRecords) return;
             if (pv.GetComponent<PlayerAvatar>() != null) return;
@@ -51,17 +52,37 @@ namespace LateJoin.Host.Cache
             Destroyed[pv.ViewID] = (JoinTracker.LevelSerial, Time.realtimeSinceStartup, name);
         }
 
-        internal static void OnRpcForMissingView(Hashtable rpcData, Player sender)
+        /// <summary>True: the RPC is for a view destroyed here this level; skip ExecuteRpc (only its warning).</summary>
+        internal static bool OnRpcForMissingView(Hashtable rpcData, Player sender)
         {
-            if (Destroyed.Count == 0 || !Net.IsHost || !Cfg.GhostRepair.Value) return;
-            if (sender == null || sender.IsLocal || rpcData == null || !(rpcData[(byte)0] is int id)) return;
-            if (!Destroyed.TryGetValue(id, out var rec)) return;
-            if (rec.level != JoinTracker.LevelSerial || Time.realtimeSinceStartup - rec.at < InFlightSeconds) return;
+            if (Destroyed.Count == 0 || !Net.IsHost) return false;
+            if (sender == null || sender.IsLocal || rpcData == null || !(rpcData[(byte)0] is int id)) return false;
+            if (!Destroyed.TryGetValue(id, out var rec) || rec.level != JoinTracker.LevelSerial) return false;
             // The id may have been taken again by a new object since.
-            if (PhotonNetwork.GetPhotonView(id) != null) return;
-            if (!Told.Add(((long)sender.ActorNumber << 32) | (uint)id)) return;
-            if (Net.RawEvent(204, new Hashtable { { (byte)0, id } }, sender))
+            if (PhotonNetwork.GetPhotonView(id) != null) return false;
+
+            if (Cfg.GhostRepair.Value && Time.realtimeSinceStartup - rec.at >= InFlightSeconds
+                && Told.Add(((long)sender.ActorNumber << 32) | (uint)id)
+                && Net.RawEvent(204, new Hashtable { { (byte)0, id } }, sender))
                 Log.Info($"ghost repair: {sender.NickName} ({sender.ActorNumber}) still had {rec.name} (view {id}), destroyed here {Time.realtimeSinceStartup - rec.at:0}s ago; removed it on their side");
+
+            if (!Cfg.QuietLateRpcs.Value) return false;
+            // With the view missing, ExecuteRpc only logs "this PhotonView does not exist" and returns
+            // (pun/PhotonNetwork.cs:2700-2716), so skipping it drops that warning and nothing else.
+            _quieted++;
+            QuietedViews.Add(id);
+            return true;
+        }
+
+        private static int _quieted;
+        private static readonly HashSet<int> QuietedViews = new HashSet<int>();
+
+        private static void FlushQuieted()
+        {
+            if (_quieted > 0)
+                Log.Info($"quieted {_quieted} late message(s) for {QuietedViews.Count} object(s) this level that were already destroyed here (players' games sent them before the destroy reached them; vanilla race)");
+            _quieted = 0;
+            QuietedViews.Clear();
         }
     }
 
@@ -86,10 +107,11 @@ namespace LateJoin.Host.Cache
     internal static class GhostRepairRpcWatch
     {
         [HarmonyPrefix]
-        private static void Prefix(Hashtable rpcData, Player sender)
+        private static bool Prefix(Hashtable rpcData, Player sender, bool __runOriginal)
         {
-            try { GhostRepair.OnRpcForMissingView(rpcData, sender); }
-            catch (Exception e) { Log.Debug("ghost repair failed: " + e.Message); }
+            if (!__runOriginal) return false;
+            try { return !GhostRepair.OnRpcForMissingView(rpcData, sender); }
+            catch (Exception e) { Log.Debug("ghost repair failed: " + e.Message); return true; }
         }
     }
 }

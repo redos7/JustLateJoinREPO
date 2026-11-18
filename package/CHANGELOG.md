@@ -3,6 +3,11 @@
 ## Unreleased
 - Host: a player whose game still had an object that was already gone for everyone else (a leftover copy) now has it
   removed on their side as soon as their game uses it (`GhostRepair`, on by default). Idea from LateJoinPlus.
+- Host log: the game's "PhotonView does not exist" warning for messages about an object the host already destroyed in
+  this level (for example every player turning off an equipped grenade that just exploded) is replaced by one summary
+  line per level (`Debug.QuietLateRpcs`).
+- The game's speech library no longer throws "IndexOutOfRangeException: index + length > size" on machines running the
+  mod (`Debug.SpeechSynthGuard`).
 - Game update (2026-11-05): death head and tumble links now use the avatar view id. The host no longer sends the old
   steamID form (it was dropped on every client) and no longer replaces a correct cached head link with a broken one, which
   could leave later joiners seeing a revived player as dead and not hearing them.

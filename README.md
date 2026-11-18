@@ -78,6 +78,8 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 
 **Debug**
 - `VerboseLogging`: log every catch-up message.
+- `QuietLateRpcs`: hide the game's "PhotonView does not exist" warning for objects the host already destroyed in this level (one summary line per level instead).
+- `SpeechSynthGuard`: stop the text-to-speech "index + length > size" error, a bug in the game's speech library (this machine only).
 
 ## Works with
 
