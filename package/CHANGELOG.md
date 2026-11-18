@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 - Host: a player whose game still had an object that was already gone for everyone else (a leftover copy) now has it
   removed on their side as soon as their game uses it (`GhostRepair`, on by default). Idea from LateJoinPlus.
 - Host log: the game's "PhotonView does not exist" warning for messages about an object the host already destroyed in

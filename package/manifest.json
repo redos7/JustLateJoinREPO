@@ -1,6 +1,6 @@
 {
   "name": "JustLateJoin",
-  "version_number": "1.0.0",
+  "version_number": "1.1.0",
   "website_url": "",
   "description": "Just a simple late join that works. Friends can join you in the truck, shop or mid-level, and everything is synced for them. Patched for all known late-join issues. Host-only; vanilla joiners welcome.",
   "dependencies": [
