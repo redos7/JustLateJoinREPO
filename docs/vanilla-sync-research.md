@@ -32,7 +32,7 @@ Nothing here has been run in game. Every item lists what must be tested live bef
 | 17 | Breakable floor during load (`BreakableFloorFix`) | Final state **already correct**; withholding removes exceptions | small | low |
 | 18 | Prop-switch decor (`PropSwitchSync`) | **Possible** for destroyed valuables via transient ghost (policy exception) | medium | medium |
 | 19 | Steam lobby stay-in (`Lobby` G6) | **Already host-only**; close the unknown-id branch | small | low |
-| 20 | Join retry on GameClosed (`Lobby` G11) | **Not possible** to retry; can only shorten closed windows | small | low |
+| 20 | Join retry on GameClosed (`Lobby` G11) | **Not possible** to retry; can only shorten closed windows (done: `Cfg.SoftClose`) | small | low |
 | 21 | Tumble launch level (cosmetic) | **Possible**: targeted `SetupRPC` refresh | small | low |
 | 22 | Name tags (P5), results-screen latch (P14), hotbar registration, `Inventory.LateStart` link | **Not possible** (proofs in "Not possible") | – | – |
 
@@ -511,6 +511,8 @@ The vanilla receiver cannot be made a no-op (`acs/RunManagerPUN.cs:57-69` → `J
 **Proof**: a refused join never enters the room; the master gets no event; the vanilla client handles it locally (popup, Disconnect, LeaveLobby, main menu; `acs/NetworkConnect.cs:427-453`).
 
 **Mitigation** (`src/Host/Gate/GateController.cs`): split `Close` for soft reasons only (R12 "a joiner is still loading", S7 "all extractions done"): phase 1 immediately `IsVisible = false`, `LockLobby()`, `_applied = Closing`; phase 2 `SetRoomOpen(false)` when Steam lobby `MemberCount <= Photon PlayerCount` or after ~15 s. In `Closing`, `Tick` must not treat `IsOpen` as "reopened outside the gate"; an Open cancels phase 2; a hard close finishes it at once. Hard reasons (level change, Reload, all dead G9, host lock, permissions, extraction payout) stay immediate. A late Steam entrant then lands in its own lobby (`acs/NetworkConnect.cs:134-154`) instead of a popup.
+
+**Implemented** (`Applied.Closing`, `Cfg.SoftClose`). Differences from the plan: the phase-2 test matches Steam members to Photon players by Steam id (a Photon player with no known id cancels one member) instead of comparing counts, so Photon-only players do not hide a Steam entrant; "a joiner has not built its level yet" is soft too, because it is the reason reported first when a joiner enters (`CloseNow`); S7 is now checked after the payout check so the hard reason wins.
 
 Do **not** relax `OneJoinerAtATime` (vanilla joiners would hang at `acs/LevelGenerator.cs:514`; `AnyJoinerLoading` is already the minimal predicate).
 

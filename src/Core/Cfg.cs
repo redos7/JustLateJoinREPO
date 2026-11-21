@@ -27,6 +27,7 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> CloseWhenAllExtracted;
         internal static ConfigEntry<bool> CloseWhenAllDead;
         internal static ConfigEntry<bool> OneJoinerAtATime;
+        internal static ConfigEntry<bool> SoftClose;
         internal static ConfigEntry<float> ReopenDelaySeconds;
         internal static ConfigEntry<KeyCode> LockToggleKey;
         internal static ConfigEntry<bool> KickBlockingJoiner;
@@ -94,6 +95,8 @@ namespace LateJoin.Core
                 "Host: close the game while everybody is dead, so a joiner cannot cancel the game over.");
             OneJoinerAtATime = c.Bind("Join", "OneJoinerAtATime", true,
                 "Host: close the game while a joiner is still loading, then reopen. Stops one slow joiner from stalling another. A joiner that has not built its level yet keeps the game closed even when this is off.");
+            SoftClose = c.Bind("Join", "SoftClose", true,
+                "Host: when the game closes only because a joiner is loading or every extraction is done, first hide and lock the Steam lobby and keep the room itself open for up to 15 s, until anyone already let into the Steam lobby has arrived. Without this, a friend who clicked Join Game in that moment gets a \"game closed\" popup.");
             ReopenDelaySeconds = c.Bind("Join", "ReopenDelaySeconds", 3f,
                 "Host: seconds to wait after a level is fully generated before it becomes joinable.");
             AvoidBadServers = c.Bind("Join", "AvoidBadServers", true,
