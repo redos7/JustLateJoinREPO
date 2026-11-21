@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- New: `SoftClose` (on by default) in the Join section. A friend who clicked "Join Game" in Steam just as another
+  joiner entered (or as the last extraction finished) got a "game closed" popup. The game now leaves the server list and
+  locks the Steam lobby at once, but keeps the room open for up to 15 s for players the Steam lobby already let in.
+  Level changes, all players dead, the host lock and extraction payouts still close at once.
 - Game update (2026-11-05): death head and tumble links now use the avatar view id. The host no longer sends the old
   steamID form (it was dropped on every client) and no longer replaces a correct cached head link with a broken one, which
   could leave later joiners seeing a revived player as dead and not hearing them.
