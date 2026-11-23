@@ -118,14 +118,20 @@ namespace LateJoin.Host.Gate
             catch (Exception e) { Log.Warn("Steam lobby sweep failed: " + e.GetBaseException().Message); }
         }
 
+        /// <summary>A Photon player's Steam id (Photon user id, else the avatar's steamID), or 0 while it is not known.</summary>
+        internal static ulong SteamIdOf(Player p)
+        {
+            if (p == null) return 0;
+            if (ulong.TryParse(p.UserId, out ulong id) && id != 0) return id;
+            var avatar = SemiFunc.PlayerAvatarGetFromPhotonPlayer(p);
+            if (avatar != null && ulong.TryParse(avatar.steamID, out id) && id != 0) return id;
+            if (p.IsLocal && SteamClient.IsValid) return (ulong)SteamClient.SteamId;
+            return 0;
+        }
+
         private static Membership IsMember(Lobby lobby, Player p, out ulong steamId)
         {
-            steamId = 0;
-            if (!ulong.TryParse(p.UserId, out steamId) || steamId == 0)
-            {
-                var avatar = SemiFunc.PlayerAvatarGetFromPhotonPlayer(p);
-                if (avatar == null || !ulong.TryParse(avatar.steamID, out steamId)) steamId = 0;
-            }
+            steamId = SteamIdOf(p);
             // Item 19: unknown is not "not a member". Wait for the id (RetrySteamLobbyOnId) instead of risking a copy that
             // pulls a member out of the lobby.
             if (steamId == 0) return Membership.Unknown;

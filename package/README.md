@@ -39,6 +39,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - `CloseWhenAllExtracted`: close once every extraction point is done, because the level is about to end.
 - `CloseWhenAllDead`: close while everyone is dead, so a joiner cannot cancel the game over.
 - `OneJoinerAtATime`: close while a joiner is still loading.
+- `SoftClose`: when the game closes only because a joiner is loading or every extraction is done, it first leaves the server list and locks the Steam lobby, and keeps the room open for up to 15 s for anyone the Steam lobby already let in. They get in instead of a "game closed" popup.
 - `ReopenDelaySeconds`: how long to wait after a level is up before it becomes joinable.
 - `LockToggleKey`: a key that locks or unlocks late joining for the current run. The default `None` means no key.
 
@@ -62,6 +63,8 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
   | `FogTour` | Explored map rooms |
   | `ExtractionReplay` | Used extraction points |
   | `VehicleRebuild` | Wrecked vehicles |
+  | `MapToolSync` | Players who already have their map out |
+  | `PropSwitchGhost` | Empty spots where a valuable was taken (instead of furniture only the joiner sees) |
   | `BlenderPop` | Popped blenders |
   | `BroomBreak` | Triggered wizard brooms |
   | `ClownFanout` | Clown trap count |

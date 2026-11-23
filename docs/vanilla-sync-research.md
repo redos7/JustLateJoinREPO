@@ -26,13 +26,13 @@ Nothing here has been run in game. Every item lists what must be tested live bef
 | 11 | Clown warning count (`GimmickJoinerFixes` SubClownCounts) | **Possible, exact**: host-side targeted fan-out of `TouchNoseRPC` + modelled replay | medium | low |
 | 12 | Wrecked vehicle (`ModChannel` WreckedVehicles) | **Possible**: targeted 204 + 202 re-instantiate on the joiner (policy exception) | medium | medium |
 | 13 | Popped blender cap / bill soup | **Partial**: Pop→empty pair behind hold; the money mesh is not reachable | medium | medium |
-| 14 | Enemy registration (`EnemyJoinerRegistration`) | **Partial**: cached `EnemySpawnTargetRPC(0)`; later avatars only eventually | small / medium | low / med |
+| 14 | Enemy registration (`EnemyJoinerRegistration`) | **Partial**: cached `EnemySpawnTargetRPC(0)` (done); later avatars now registered by the game itself (14b/14c obsolete) | small | low |
 | 15 | Own grab strength / throw / range (`PlayerFixes` P10, rejoiners) | **Possible** with withhold-then-`TesterUpgradeCommandRPC` | medium | medium |
 | 16 | Generated-gated stat reads (`UpgradeReadFix`) | **Already ordered** in the normal path; close two small races | small | low |
 | 17 | Breakable floor during load (`BreakableFloorFix`) | Final state **already correct**; withholding removes exceptions | small | low |
-| 18 | Prop-switch decor (`PropSwitchSync`) | **Possible** for destroyed valuables via transient ghost (policy exception) | medium | medium |
+| 18 | Prop-switch decor (`PropSwitchSync`) | **Possible** for destroyed valuables via transient ghost (policy exception; done: `PropSwitchGhostStep`) | medium | medium |
 | 19 | Steam lobby stay-in (`Lobby` G6) | **Already host-only**; close the unknown-id branch | small | low |
-| 20 | Join retry on GameClosed (`Lobby` G11) | **Not possible** to retry; can only shorten closed windows | small | low |
+| 20 | Join retry on GameClosed (`Lobby` G11) | **Not possible** to retry; can only shorten closed windows (done: `Cfg.SoftClose`) | small | low |
 | 21 | Tumble launch level (cosmetic) | **Possible**: targeted `SetupRPC` refresh | small | low |
 | 22 | Name tags (P5), results-screen latch (P14), hotbar registration, `Inventory.LateStart` link | **Not possible** (proofs in "Not possible") | – | – |
 
@@ -426,6 +426,8 @@ Camera shakes are no-ops outside Main; enemy investigate is a local SemiEyes gla
 - **Unverified server behaviour**: whether Photon caches and replays an event raised with `Receivers = MasterClient`. Live test with a logging client. Fallback: `Receivers = Others` (harmless: all clients are past `EnemySpawnReady`, and target 0 only re-registers).
 - Never remove early with `{0: lgViewID}` (would also remove N and GenerateDone); the per-level wipe removes it.
 
+**Obsolete (14b and 14c), checked against the 2026-11-18 build.** The game fixed the problem itself: `PlayerAvatar.Awake` now calls `Enemy.PlayerAdded` for its own view on every spawned `EnemyParent`, so a later avatar is registered on every client the moment it appears there. `EnemyOnScreen.Logic` and `GetOnScreen` read the dictionaries with `TryGetValue`, so a missing key no longer throws. And off the master the dictionaries only ever hold `false` (`OnScreenPlayerUpdateRPC` goes to the master only), with the AI that reads them running on the master. Nothing is left for 14b or 14c to fix; neither is implemented. What remains is the joiner's *own* enemies whose `Setup` completed with nobody registered (`EnemySyncRegistrationStep`, 740, and 14a); 14a's server-side replay still needs its live test. The original plans are kept below for reference.
+
 **14b (medium, opt-in): later avatar on an already-registered vanilla client** (`EnemyOnScreen.Logic` throws on a missing key, `acs/EnemyOnScreen.cs:134-147`). Only eventual recovery is possible (see Not possible). Ghost `EnemyParent` per vanilla in-level client A when a later joiner B enters:
 
 - Pick a type present this level whose root `ObservedComponents == [EnemyParent]`, `EnableObject` is an ancestor of Enemy/EnemyOnScreen, no director/sibling-counting/2D audio (exclude Birthday Boy, Thin Man, Ceiling Eye, Gnome/Bang directors, Floater), `InstantiationData == null`.
@@ -491,7 +493,14 @@ Do **not** make Break buffered (it would throw on more joiners than today).
 
 Never use a cache-retention variant (stale ids, every later joiner affected). Live test: OverlapSphere sees a ghost dispatched in the same frame as W3; no duplicate-id log.
 
-**Not covered**: a carried/moved valuable off its centre, and the reverse mismatch (joiner parented a valuable the host shows as decor).
+**Implemented** (`src/Host/Steps/Level/PropSwitchGhostStep.cs`, `Cfg.PropSwitchGhost`). Differences from the plan, from the 2026-11-18 decompile:
+
+- The joiner matches `ValuableDirector.valuableList` by `spawnPosition` (the Awake position), not what lies near the volume now, so a carried valuable is *not* lossy: its cached 202 spawns it at the volume. Only destroyed ones need a ghost.
+- `valuableList` is filled in `ValuableObject.Start`, and W3's routine handles its first volumes inside the RPC. The ghosts go out at 445 and W3 waits 0.5 s; a hitch that dispatches both in one frame just leaves the decor.
+- No `AllocateViewID` reservation: a postfix removes a ghost whose id the host hands out (204 before the new 202, same channel). Removal is event-driven (the joiner's `VolumesAndSwitchReadyRPC`), with a fallback at InScene 890 and a 6 s expiry.
+- One ghost per switch (one active child flips the whole switch), only for switches that show the valuable side on the host with no live valuable/cosmetic matching any of their volumes; skipped when the spot overlaps players or physics objects on the host, when an id is in `ChildDestroyLog`, and for modded joiners.
+
+**Not covered**: the reverse mismatch (joiner parented a valuable the host shows as decor), a spot that is occupied on the host at join time, and a ghost the joiner dispatches in the same frame as W3.
 
 ---
 
@@ -511,6 +520,8 @@ The vanilla receiver cannot be made a no-op (`acs/RunManagerPUN.cs:57-69` → `J
 **Proof**: a refused join never enters the room; the master gets no event; the vanilla client handles it locally (popup, Disconnect, LeaveLobby, main menu; `acs/NetworkConnect.cs:427-453`).
 
 **Mitigation** (`src/Host/Gate/GateController.cs`): split `Close` for soft reasons only (R12 "a joiner is still loading", S7 "all extractions done"): phase 1 immediately `IsVisible = false`, `LockLobby()`, `_applied = Closing`; phase 2 `SetRoomOpen(false)` when Steam lobby `MemberCount <= Photon PlayerCount` or after ~15 s. In `Closing`, `Tick` must not treat `IsOpen` as "reopened outside the gate"; an Open cancels phase 2; a hard close finishes it at once. Hard reasons (level change, Reload, all dead G9, host lock, permissions, extraction payout) stay immediate. A late Steam entrant then lands in its own lobby (`acs/NetworkConnect.cs:134-154`) instead of a popup.
+
+**Implemented** (`Applied.Closing`, `Cfg.SoftClose`). Differences from the plan: the phase-2 test matches Steam members to Photon players by Steam id (a Photon player with no known id cancels one member) instead of comparing counts, so Photon-only players do not hide a Steam entrant; "a joiner has not built its level yet" is soft too, because it is the reason reported first when a joiner enters (`CloseNow`); S7 is now checked after the payout check so the hard reason wins.
 
 Do **not** relax `OneJoinerAtATime` (vanilla joiners would hang at `acs/LevelGenerator.cs:514`; `AnyJoinerLoading` is already the minimal predicate).
 
@@ -533,7 +544,7 @@ Gameplay launch force is applied on the master with the host's value (`acs/Playe
 | Joiner's **own** avatar loading flag | OwnerOnly and owned by the joiner; lending its own view flips `IsMine` (`pun/PhotonView.cs:144-199`). |
 | Exact popped-blender look (money mesh) | Requires ~12 s of Active with the blade hurt collider live (`acs/BlenderValuable.cs:178-238`). |
 | Wrecking the joiner's existing vehicle copy | `vehicleExistenceTimer` only grows (`acs/ItemVehicle.cs:1620, 3106-3109`); a step up after 3 s spawns an explosion. |
-| Race-free registration of a later avatar on vanilla in-level clients | The new avatar reaches each client through its own owner's 202 (`acs/PlayerAvatar.cs:368`); the host reacts at least one RTT later; running `Logic` ticks every 0.25 s and throws (`acs/EnemyOnScreen.cs:134-149`). Restarting `Logic` on a spawned enemy needs a visible respawn. |
+| Race-free registration of a later avatar on vanilla in-level clients | *Fixed by the game in the 2026-11-18 build (see item 14).* The new avatar reaches each client through its own owner's 202 (`acs/PlayerAvatar.cs:368`); the host reacts at least one RTT later; running `Logic` ticks every 0.25 s and throws (`acs/EnemyOnScreen.cs:134-149`). Restarting `Logic` on a spawned enemy needs a visible respawn. |
 | Repairing a count after a vanilla joiner already double-counted a TaxReturn | The counter only increments (`acs/RoundDirector.cs:237`); the flag can only be set while `counter != points-1`. Only prevention (item 8) works. |
 | Removing the extraction `roomVolume` an Active pre-roll turns on | Only Extracting's stateEnd clears it (`acs/ExtractionPoint.cs:2629`); reaching it runs hurt colliders and the tube-hit flag. |
 | Retry after GameClosed (G11) | See item 20. |
@@ -549,7 +560,7 @@ Gameplay launch force is applied on the master with the host's value (`acs/Playe
 3. S4 + item 11, item 17.
 4. Item 8 (extraction), then S5 + item 9 (fog). Both need `HostHold` proof and live testing.
 5. S3 + item 12, item 13, item 15, item 14a.
-6. Opt-in only: item 14b/14c, item 18, item 6 C/D, item 20 split close.
+6. Opt-in only: item 14b/14c (obsolete, see item 14), item 18, item 6 C/D, item 20 split close.
 
 Each item gets its own config switch and its own patch class (`Plugin.PatchPass`), so a failed target only disables that fix. Update `docs/sync-coverage/README.md` (the 3 "impossible" gaps become host-fixable: items 1, 8, 9) and `docs/DESIGN.md` (new steps in the order table, policy exceptions).
 

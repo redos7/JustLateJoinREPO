@@ -16,10 +16,27 @@ namespace LateJoin.Host.Cache
     internal static class InstantiateRecorder
     {
         private static readonly Dictionary<int, Hashtable> Events = new Dictionary<int, Hashtable>();
+        // Root view ids whose record is a valuable or a world cosmetic (item 18 ghost candidates).
+        private static readonly HashSet<int> SwitchFillers = new HashSet<int>();
 
         static InstantiateRecorder()
         {
-            JoinTracker.NewLevel += Events.Clear;
+            JoinTracker.NewLevel += () => { Events.Clear(); SwitchFillers.Clear(); };
+        }
+
+        /// <summary>
+        /// Item 18: recorded valuables and world cosmetics of this level whose root view no longer exists on the host
+        /// (destroyed, and the id not reused since: a reuse overwrites the record with the live object). Each is a copy.
+        /// </summary>
+        internal static List<(int id, Hashtable ev)> DestroyedSwitchFillers()
+        {
+            var list = new List<(int, Hashtable)>();
+            foreach (int id in SwitchFillers)
+            {
+                if (PhotonView.Find(id) != null || !Events.TryGetValue(id, out var rec)) continue;
+                list.Add((id, Copy(rec)));
+            }
+            return list;
         }
 
         /// <summary>
@@ -40,11 +57,13 @@ namespace LateJoin.Host.Cache
             var pv = PhotonView.Find(id);
             // NetworkInstantiate assigns every view id before it calls SendInstantiate (pun/PhotonNetwork.cs:2015-2037),
             // so the root view is already registered here; the GameObject is still inactive.
-            if (pv == null || !Wanted(pv)) return;
+            if (pv == null || !Wanted(pv)) { Events.Remove(id); SwitchFillers.Remove(id); return; }
             Events[id] = Copy(sent);
+            if (pv.GetComponent<ValuableObject>() != null || pv.GetComponent<CosmeticWorldObject>() != null) SwitchFillers.Add(id);
+            else SwitchFillers.Remove(id);
         }
 
-        internal static void Forget(int rootViewId) => Events.Remove(rootViewId);
+        internal static void Forget(int rootViewId) { Events.Remove(rootViewId); SwitchFillers.Remove(rootViewId); }
 
         private static bool Wanted(PhotonView pv) =>
             pv.GetComponent<ItemVehicle>() != null || pv.GetComponent<ValuableObject>() != null || pv.GetComponent<CosmeticWorldObject>() != null;

@@ -27,6 +27,7 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> CloseWhenAllExtracted;
         internal static ConfigEntry<bool> CloseWhenAllDead;
         internal static ConfigEntry<bool> OneJoinerAtATime;
+        internal static ConfigEntry<bool> SoftClose;
         internal static ConfigEntry<float> ReopenDelaySeconds;
         internal static ConfigEntry<KeyCode> LockToggleKey;
         internal static ConfigEntry<bool> KickBlockingJoiner;
@@ -55,6 +56,8 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> FogTour;
         internal static ConfigEntry<bool> VehicleRebuild;
         internal static ConfigEntry<bool> BlenderPop;
+        internal static ConfigEntry<bool> PropSwitchGhost;
+        internal static ConfigEntry<bool> MapToolSync;
         internal static ConfigEntry<bool> GrabUpgrades;
         internal static ConfigEntry<bool> EnemyTargetCache;
         internal static ConfigEntry<bool> TumbleRefresh;
@@ -97,6 +100,8 @@ namespace LateJoin.Core
                 "Host: close the game while everybody is dead, so a joiner cannot cancel the game over.");
             OneJoinerAtATime = c.Bind("Join", "OneJoinerAtATime", true,
                 "Host: close the game while a joiner is still loading, then reopen. Stops one slow joiner from stalling another. A joiner that has not built its level yet keeps the game closed even when this is off.");
+            SoftClose = c.Bind("Join", "SoftClose", true,
+                "Host: when the game closes only because a joiner is loading or every extraction is done, first hide and lock the Steam lobby and keep the room itself open for up to 15 s, until anyone already let into the Steam lobby has arrived. Without this, a friend who clicked Join Game in that moment gets a \"game closed\" popup.");
             ReopenDelaySeconds = c.Bind("Join", "ReopenDelaySeconds", 3f,
                 "Host: seconds to wait after a level is fully generated before it becomes joinable.");
             AvoidBadServers = c.Bind("Join", "AvoidBadServers", true,
@@ -150,6 +155,10 @@ namespace LateJoin.Core
                 "Host: reveal the already explored map rooms to a vanilla joiner while its loading screen is held.");
             VehicleRebuild = c.Bind("Vanilla", "VehicleRebuild", true,
                 "Host: show a vanilla joiner a vehicle that is already wrecked as wrecked.");
+            PropSwitchGhost = c.Bind("Vanilla", "PropSwitchGhost", true,
+                "Host: where a valuable was taken before a vanilla player joined, show them the same empty spot as everyone else instead of the furniture or decor that only appears when no valuable spawned there. Done with a short-lived copy of the taken valuable, sent only to the joiner behind its loading screen.");
+            MapToolSync = c.Bind("Vanilla", "MapToolSync", true,
+                "Host: show a joiner the map tool of players who already have their map out (otherwise it looks put away until they next open it).");
             BlenderPop = c.Bind("Vanilla", "BlenderPop", true,
                 "Host: show a vanilla joiner a blender that already popped as popped.");
             GrabUpgrades = c.Bind("Vanilla", "GrabUpgrades", true,

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.1.0
+- Joiners now see the map tool of players who already had their map out when they joined, instead of it looking put
+  away until that player next opens it (`MapToolSync`, on by default).
 - Host: a player whose game still had an object that was already gone for everyone else (a leftover copy) now has it
   removed on their side as soon as their game uses it (`GhostRepair`, on by default). Idea from LateJoinPlus.
 - Host log: the game's "PhotonView does not exist" warning for messages about an object the host already destroyed in
@@ -8,6 +10,16 @@
   line per level (`Debug.QuietLateRpcs`).
 - The game's speech library no longer throws "IndexOutOfRangeException: index + length > size" on machines running the
   mod (`Debug.SpeechSynthGuard`).
+
+## 1.0.1
+- Vanilla joiners: where a valuable had been taken before they joined, they saw the furniture or decor that only
+  appears when no valuable spawned there (and bumped into its colliders), while everyone else saw an empty spot. The host
+  now sends the joiner a short-lived copy of the taken valuable behind its loading screen, so its game makes the same
+  choice, and removes it again a moment later (`PropSwitchGhost`, on by default).
+- New: `SoftClose` (on by default) in the Join section. A friend who clicked "Join Game" in Steam just as another
+  joiner entered (or as the last extraction finished) got a "game closed" popup. The game now leaves the server list and
+  locks the Steam lobby at once, but keeps the room open for up to 15 s for players the Steam lobby already let in.
+  Level changes, all players dead, the host lock and extraction payouts still close at once.
 - Game update (2026-11-05): death head and tumble links now use the avatar view id. The host no longer sends the old
   steamID form (it was dropped on every client) and no longer replaces a correct cached head link with a broken one, which
   could leave later joiners seeing a revived player as dead and not hearing them.

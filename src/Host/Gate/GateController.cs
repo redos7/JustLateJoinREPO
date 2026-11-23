@@ -14,18 +14,23 @@ namespace LateJoin.Host.Gate
     /// </summary>
     public sealed class GateController : MonoBehaviour
     {
-        private enum Applied { Unknown, Open, Closed }
+        // Closing (item 20): a soft close in its first phase. The room is hidden and the Steam lobby locked, but the Photon
+        // room stays open for players the Steam lobby already let in, so they do not hit a "game closed" popup.
+        private enum Applied { Unknown, Open, Closing, Closed }
 
         internal static GateController Instance { get; private set; }
 
         private const float TickSeconds = 0.25f;
         // Debounce: never reopen sooner than this after a close (a flapping condition must not spam room properties).
         private const float MinReopenGapSeconds = 1f;
+        // Item 20: the longest a soft close keeps the Photon room open for Steam entrants still on their way.
+        private const float SoftCloseMaxSeconds = 15f;
 
         private static Applied _applied = Applied.Unknown;
         private static bool _locked;
         private static float _steadySince = -1f;
         private static float _lastCloseAt = -100f;
+        private static float _closingSince = -1f;
         private static float _nextTick;
         private static string _lastReason = "";
         private static string _taggedRoom;
@@ -37,7 +42,8 @@ namespace LateJoin.Host.Gate
         internal static bool SteamUnlocked => _applied == Applied.Open;
 
         /// <summary>Audit [0]: the gate's state for the join diagnostics ("open", "closed: reason", or "idle").</summary>
-        internal static string Describe() => _applied == Applied.Unknown ? "idle" : (_applied == Applied.Open ? "open" : "closed") + (string.IsNullOrEmpty(_lastReason) ? "" : ": " + _lastReason);
+        internal static string Describe() => _applied == Applied.Unknown ? "idle"
+            : (_applied == Applied.Open ? "open" : _applied == Applied.Closing ? "closing" : "closed") + (string.IsNullOrEmpty(_lastReason) ? "" : ": " + _lastReason);
 
         internal static void Ensure()
         {
@@ -62,8 +68,16 @@ namespace LateJoin.Host.Gate
         public static bool JoinAllowedNow() => JoinAllowedNow(out _);
 
         /// <summary>The G1 policy. Pure: reads state, changes nothing.</summary>
-        public static bool JoinAllowedNow(out string reason)
+        public static bool JoinAllowedNow(out string reason) => JoinAllowedNow(out reason, out _);
+
+        /// <summary>
+        /// The G1 policy. <paramref name="soft"/> is true when the only thing keeping the game closed is a joiner that is still
+        /// loading or every extraction being done (item 20): reasons where letting in someone already on the way does no harm.
+        /// Every other reason is checked first, so a soft reason never hides a hard one.
+        /// </summary>
+        internal static bool JoinAllowedNow(out string reason, out bool soft)
         {
+            soft = false;
             try
             {
                 if (!Net.IsHost) { reason = "not hosting"; return false; }
@@ -104,7 +118,6 @@ namespace LateJoin.Host.Gate
                 if (scene == "level")
                 {
                     var rd = RoundDirector.instance;
-                    if (Cfg.CloseWhenAllExtracted.Value && rd != null && rd.allExtractionPointsCompleted) { reason = "all extractions done"; return false; } // S7
                     // Audit [22]: an extraction mid-payout (Success..TaxReturn) cannot be replayed exactly to a vanilla
                     // joiner (its Complete would count twice); it lasts seconds, so wait it out. Not tied to
                     // CloseWhenAllExtracted: this is about correctness, not policy.
@@ -116,11 +129,15 @@ namespace LateJoin.Host.Gate
                             || st == ExtractionPoint.State.Extracting || st == ExtractionPoint.State.TaxReturn)
                         { reason = "an extraction is paying out"; return false; }
                     }
+                    // S7, after the payout check so that hard reason wins while the last extraction pays out.
+                    if (Cfg.CloseWhenAllExtracted.Value && rd != null && rd.allExtractionPointsCompleted) { reason = "all extractions done"; soft = true; return false; }
                 }
                 // Item 6 B (#13): a new joiner's Generate waits for every room player's ModulesReadyRPC, so a joiner that has
-                // not sent it here keeps the room closed even with OneJoinerAtATime off.
-                if (JoinTracker.AnyUnreported) { reason = "a joiner has not built its level yet"; return false; }
-                if (Cfg.OneJoinerAtATime.Value && JoinTracker.AnyJoinerLoading) { reason = "a joiner is still loading"; return false; } // R12
+                // not sent it here keeps the room closed even with OneJoinerAtATime off. Soft (item 20): from an open gate this
+                // only turns true when a new joiner enters, and a Steam entrant let in meanwhile only waits for it to build. A
+                // joiner carried over unbuilt keeps a gate that the level change already closed (hard) closed.
+                if (JoinTracker.AnyUnreported) { reason = "a joiner has not built its level yet"; soft = true; return false; }
+                if (Cfg.OneJoinerAtATime.Value && JoinTracker.AnyJoinerLoading) { reason = "a joiner is still loading"; soft = true; return false; } // R12
 
                 reason = "joinable in the " + scene;
                 return true;
@@ -174,7 +191,7 @@ namespace LateJoin.Host.Gate
             if (now < _nextTick) return;
             _nextTick = now + TickSeconds;
 
-            bool want = JoinAllowedNow(out string reason);
+            bool want = JoinAllowedNow(out string reason, out bool soft);
             var room = PhotonNetwork.CurrentRoom;
             switch (_applied)
             {
@@ -190,7 +207,19 @@ namespace LateJoin.Host.Gate
                     else if (!want && room.IsOpen) Close(reason + "; the room had been reopened outside the gate");
                     break;
                 case Applied.Open:
-                    if (!want) Close(reason);
+                    if (!want)
+                    {
+                        if (soft) SoftClose(reason);
+                        else Close(reason);
+                    }
+                    break;
+                case Applied.Closing:
+                    // Item 20, phase 2. The room is open on purpose here, so IsOpen is not "reopened outside the gate".
+                    if (want) { if (now - _lastCloseAt >= MinReopenGapSeconds) Open(reason); }
+                    else if (!room.IsOpen) { _applied = Applied.Closed; Log.Info($"join gate: CLOSED ({reason}; the room was closed outside the gate)"); }
+                    else if (!soft) Close(reason);
+                    else if (now - _closingSince >= SoftCloseMaxSeconds) Close(reason + $"; waited {SoftCloseMaxSeconds:0} s for Steam entrants");
+                    else if (SteamEntrantsOnTheirWay() == 0) Close(reason + "; no Steam entrant on the way");
                     break;
             }
             if (reason != _lastReason)
@@ -260,6 +289,61 @@ namespace LateJoin.Host.Gate
         }
 
         /// <summary>
+        /// Item 20, phase 1 of a soft close (a joiner still loading, every extraction done). Nobody new can find or enter
+        /// the game: the room leaves the server list and the Steam lobby is locked. The Photon room stays open for anyone
+        /// the Steam lobby already let in, whose game is now joining the room; closing it under them shows a "game closed"
+        /// popup. The tick finishes the close once none is left on the way, or after <see cref="SoftCloseMaxSeconds"/>.
+        /// With nobody on the way (or no Steam lobby of ours) this is the plain close.
+        /// </summary>
+        private static void SoftClose(string reason)
+        {
+            var room = PhotonNetwork.CurrentRoom;
+            if (room == null) return;
+            if (!Cfg.SoftClose.Value || !room.IsOpen) { Close(reason); return; }
+            int coming = SteamEntrantsOnTheirWay();
+            if (coming == 0) { Close(reason); return; }
+            _applied = Applied.Closing;
+            _lastCloseAt = _closingSince = Time.realtimeSinceStartup;
+            Log.Info($"join gate: CLOSING ({reason}); {coming} player(s) in the Steam lobby are not in the room yet, it stays open for them up to {SoftCloseMaxSeconds:0} s");
+            room.IsVisible = false;
+            Safe("Steam lock", () => OwnedLobbyManager()?.LockLobby());
+            RefreshDiscord();
+        }
+
+        /// <summary>
+        /// Item 20: members of our Steam lobby that no Photon player accounts for, i.e. players whose game entered the Steam
+        /// lobby and is now joining the room. A Photon player whose Steam id is not known yet may be one of those members, so
+        /// each such player cancels one. Any doubt counts as nobody: the close then happens at once, as before.
+        /// </summary>
+        private static int SteamEntrantsOnTheirWay()
+        {
+            try
+            {
+                var slm = OwnedLobbyManager();
+                if (slm == null) return 0;
+                var known = new System.Collections.Generic.HashSet<ulong>();
+                int unknown = 0;
+                foreach (var p in PhotonNetwork.PlayerList)
+                {
+                    ulong id = SteamLobbySync.SteamIdOf(p);
+                    if (id != 0) known.Add(id);
+                    else unknown++;
+                }
+                int unmatched = 0;
+                foreach (var m in slm.currentLobby.Members)
+                {
+                    if (!known.Contains((ulong)m.Id)) unmatched++;
+                }
+                return Math.Max(0, unmatched - unknown);
+            }
+            catch (Exception e)
+            {
+                Log.Debug("join gate: Steam entrant count failed: " + e.GetBaseException().Message);
+                return 0;
+            }
+        }
+
+        /// <summary>
         /// Audit [1]: publish <see cref="RoomListTag"/> once per room, keeping every property vanilla (and other mods)
         /// already list in the lobby ("server_name", NetworkConnect.CustomRoomPropertiesForLobby). Vanilla never reads
         /// the key; the room-property change callbacks in the game and the known compat mods ignore unknown keys.
@@ -301,7 +385,7 @@ namespace LateJoin.Host.Gate
                 if (!Net.IsHost || _applied != Applied.Open) return;
                 var room = PhotonNetwork.CurrentRoom;
                 if (room == null || !room.IsOpen) return;
-                Close(reason);
+                SoftClose(reason); // the only caller is a joiner entering: a soft reason (item 20)
                 _lastReason = reason;
             }
             catch (Exception e) { Log.Warn("join gate: immediate close failed: " + e.GetBaseException().Message); }
