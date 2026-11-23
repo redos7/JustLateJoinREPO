@@ -66,6 +66,9 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> AvoidBadServers;
         internal static ConfigEntry<string> AvoidServers;
         internal static ConfigEntry<bool> LoadingWatchdog;
+        internal static ConfigEntry<bool> GhostRepair;
+        internal static ConfigEntry<bool> QuietLateRpcs;
+        internal static ConfigEntry<bool> SpeechSynthGuard;
 
         internal static ConfigEntry<bool> ClientFixes;
         internal static ConfigEntry<bool> Verbose;
@@ -170,11 +173,17 @@ namespace LateJoin.Core
                 "Host: a joiner without the mod cannot use the hotbar in the level they joined into (the item stays in their hand). Their hotbar slots usually fail to register on a late join, and an item put into such a slot disappears until the next level. Off = vanilla behaviour.");
             LoadingWatchdog = c.Bind("Vanilla", "LoadingWatchdog", true,
                 "Host: re-send the other players' 'loading done' messages (at most twice) to a joiner whose loading screen seems stuck.");
+            GhostRepair = c.Bind("Vanilla", "GhostRepair", true,
+                "Host: when a player's game still uses an object that is already gone for everyone else (a leftover copy), remove that copy on their side only.");
 
             ClientFixes = c.Bind("Client", "Fixes", true,
                 "Fixes that help this machine when it joins someone else's game late (the host does not need them, but they make joining smoother). Restart required.");
             IgnorePendingInArenaAndTruck = c.Bind("Advanced", "IgnorePendingInArenaAndTruck", true,
                 "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out.");
+            QuietLateRpcs = c.Bind("Debug", "QuietLateRpcs", true,
+                "Host: do not log the game's 'this PhotonView does not exist' warning for messages about an object the host destroyed earlier in this level (players' games send them before the destroy reaches them). One summary line per level instead.");
+            SpeechSynthGuard = c.Bind("Debug", "SpeechSynthGuard", true,
+                "This machine: stop the text-to-speech 'IndexOutOfRangeException: index + length > size' error (a bug in the game's speech library) by clamping its buffer clear. Restart required.");
             Verbose = c.Bind("Debug", "VerboseLogging", false,
                 "Log every catch-up step.");
             JoinDiagnostics = c.Bind("Debug", "JoinDiagnostics", true,

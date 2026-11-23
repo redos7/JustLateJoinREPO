@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 - Joiners now see the map tool of players who already had their map out when they joined, instead of it looking put
   away until that player next opens it (`MapToolSync`, on by default).
+- Host: a player whose game still had an object that was already gone for everyone else (a leftover copy) now has it
+  removed on their side as soon as their game uses it (`GhostRepair`, on by default). Idea from LateJoinPlus.
+- Host log: the game's "PhotonView does not exist" warning for messages about an object the host already destroyed in
+  this level (for example every player turning off an equipped grenade that just exploded) is replaced by one summary
+  line per level (`Debug.QuietLateRpcs`).
+- The game's speech library no longer throws "IndexOutOfRangeException: index + length > size" on machines running the
+  mod (`Debug.SpeechSynthGuard`).
 
 ## 1.0.1
 - Vanilla joiners: where a valuable had been taken before they joined, they saw the furniture or decor that only

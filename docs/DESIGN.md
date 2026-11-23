@@ -144,6 +144,8 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 
 **Grab guards** (`src/Host/Spawn/GrabAreaGuard.cs`): on the master, before `PhysGrabObjectGrabArea.Update` and `StaticGrabObject.Update`, removes grabbers that are destroyed (their player left) from the object's `playerGrabbing`. `StaticGrabObject` only prunes that list while the local player's `grabbed` flag is set, and the master otherwise throws every frame for the rest of the level (and `PlayerHealthGrab` keeps healing from the departed player).
 
+**Ghost repair** (`src/Host/Cache/GhostRepair.cs`, `Cfg.GhostRepair`, `[LatePatch]`): a safety net behind the cache hygiene. The host records every view destroyed while its level is steady (not avatars), cleared on `NewLevel`. When a remote client sends an RPC for such a view at least 3 s after the destroy, and the id is still free, the host sends that client a targeted, uncached raw 204 for it, once per player and view per level. The receiver removes the object locally only (`RemoveInstantiatedGO(localOnly: true)`). It only catches ghosts the client uses (an RPC on them); idea taken from LateJoinPlus. With `Cfg.QuietLateRpcs` the same prefix returns false for any RPC on such a recorded, still-free id (ExecuteRpc would only log "this PhotonView does not exist"), counts it, and logs one summary line on `NewLevel`.
+
 **Hotbar guard** (`src/Host/Spawn/HotbarGuard.cs`, `Cfg.HotbarGuard`): the host does not answer `ItemEquippable.RPC_RequestEquip` from a joiner without the mod in the level it joined into from the menu (`JoinTracker.ArrivedFromMenu`). Such a client registers its hotbar slots only if the cached `UpdateLevelRPC` is dispatched within its first two frames (`InventorySpot.LateStart`), which it loses in a busy room; an equip into an unregistered slot hides the item for everyone until the next level. No RPC re-runs the registration and the host cannot see its result, so the item stays in the hand. Modded joiners (`ModChannel.ModdedActors`) and joiners carried over from the previous level are not affected.
 
 **Level-change details**
@@ -160,7 +162,7 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 
 **Policy exceptions.** Each one is used only behind its own `Cfg.Vanilla` switch, so turning the switch off keeps the strict rules below.
 1. Buffered broadcasts of existing RPCs through `Net.RpcBufferedOthers`. They must be idempotent for players already in the room. Key 9 makes the per-level wipe remove them.
-2. Targeted raw events 202 (instantiate) and 204 (destroy) to one joiner, on existing views and prefabs. They are never cached. Never send 207.
+2. Targeted raw events 202 (instantiate) and 204 (destroy) to one joiner, on existing views and prefabs, or (204 only, `GhostRepair`) on a view the host destroyed in this level that this client still sends RPCs for. They are never cached. Never send 207.
 3. `[LatePatch]` patches on PUN internals (`PhotonNetwork.SendSerializeViewBatch`, `SendInstantiate`, `AllocateViewID`).
 4. A targeted, uncached `ReviveRPC(false)` + `SpawnRPC(pose)` to one vanilla joiner for a player who is alive (`Cfg.VoiceMixerRepair`, `VoiceMixerRepair.cs`). It is the only vanilla path that moves a living voice back to the living mixer. Never buffered, never to the avatar's owner, only for living players whose voice woke up this level.
 
@@ -187,3 +189,4 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 | `src/Host/Spawn/` | Avatar spawn and registration (P1–P4, P13, W10, X16) |
 | `src/Host/Steps/` | Catch-up steps |
 | `src/Client/` | Optional joiner-side fixes |
+| `src/Shared/` | Local fixes for any machine running the mod, host or not (`SpeechSynthGuard`) |
