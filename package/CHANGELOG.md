@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Joiners now see the map tool of players who already had their map out when they joined, instead of it looking put
+  away until that player next opens it (`MapToolSync`, on by default).
+
 ## 1.0.1
 - Vanilla joiners: where a valuable had been taken before they joined, they saw the furniture or decor that only
   appears when no valuable spawned there (and bumped into its colliders), while everyone else saw an empty spot. The host

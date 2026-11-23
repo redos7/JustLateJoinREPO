@@ -96,7 +96,7 @@ Counts: cache 5, serialization 1, mod 12, self-healing 2, transient 1, gap 3.
 ## Minor notes (not GAPs)
 
 - **Discover race, benign.** Between the joiner's Generated and the World.ValuableDiscover replay, its local `discovered` is false for valuables found earlier. If it looks at one, `ValuableObject.Discover` broadcasts `DiscoverRPC` to All (acs/ValuableObject.cs:318-339, acs/PhysGrabber.cs:3176-3178), and everyone else adds a second, identical `MapValuable` stacked on the first. The host's clock then marks it seen, so the replay skips it (src/Host/Steps/World/ValuableSteps.cs:39). Nothing visible changes.
-- **Map tool (row above).** An optional host fix exists: for each avatar with `mapToolController.Active`, send `Net.RpcAsOwner(mapToolController.photonView, "SetActiveRPC", e.Player, true)`.
+- **Map tool (row above).** Done: `src/Host/Steps/Players/MapToolStep.cs` (`Vanilla.MapToolSync`, Generated 190). The fix as planned: for each avatar with `mapToolController.Active`, send `Net.RpcAsOwner(mapToolController.photonView, "SetActiveRPC", e.Player, true)`.
   - Signature: `SetActiveRPC(bool, PhotonMessageInfo)`. Guard: `OwnerOnlyRPC`, so an ownership lend is needed for avatars the host does not own. The host's own tool can use a plain `Net.Rpc`.
   - Side effects on the joiner: a head-tilt impulse and the start sound on that avatar (acs/MapToolController.cs:223-241).
   - Low value: map use is brief.

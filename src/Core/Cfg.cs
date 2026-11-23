@@ -57,6 +57,7 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> VehicleRebuild;
         internal static ConfigEntry<bool> BlenderPop;
         internal static ConfigEntry<bool> PropSwitchGhost;
+        internal static ConfigEntry<bool> MapToolSync;
         internal static ConfigEntry<bool> GrabUpgrades;
         internal static ConfigEntry<bool> EnemyTargetCache;
         internal static ConfigEntry<bool> TumbleRefresh;
@@ -153,6 +154,8 @@ namespace LateJoin.Core
                 "Host: show a vanilla joiner a vehicle that is already wrecked as wrecked.");
             PropSwitchGhost = c.Bind("Vanilla", "PropSwitchGhost", true,
                 "Host: where a valuable was taken before a vanilla player joined, show them the same empty spot as everyone else instead of the furniture or decor that only appears when no valuable spawned there. Done with a short-lived copy of the taken valuable, sent only to the joiner behind its loading screen.");
+            MapToolSync = c.Bind("Vanilla", "MapToolSync", true,
+                "Host: show a joiner the map tool of players who already have their map out (otherwise it looks put away until they next open it).");
             BlenderPop = c.Bind("Vanilla", "BlenderPop", true,
                 "Host: show a vanilla joiner a blender that already popped as popped.");
             GrabUpgrades = c.Bind("Vanilla", "GrabUpgrades", true,
