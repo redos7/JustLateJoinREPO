@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Vanilla joiners: where a valuable had been taken before they joined, they saw the furniture or decor that only
+  appears when no valuable spawned there (and bumped into its colliders), while everyone else saw an empty spot. The host
+  now sends the joiner a short-lived copy of the taken valuable behind its loading screen, so its game makes the same
+  choice, and removes it again a moment later (`PropSwitchGhost`, on by default).
 - New: `SoftClose` (on by default) in the Join section. A friend who clicked "Join Game" in Steam just as another
   joiner entered (or as the last extraction finished) got a "game closed" popup. The game now leaves the server list and
   locks the Steam lobby at once, but keeps the room open for up to 15 s for players the Steam lobby already let in.

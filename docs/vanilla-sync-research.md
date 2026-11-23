@@ -30,7 +30,7 @@ Nothing here has been run in game. Every item lists what must be tested live bef
 | 15 | Own grab strength / throw / range (`PlayerFixes` P10, rejoiners) | **Possible** with withhold-then-`TesterUpgradeCommandRPC` | medium | medium |
 | 16 | Generated-gated stat reads (`UpgradeReadFix`) | **Already ordered** in the normal path; close two small races | small | low |
 | 17 | Breakable floor during load (`BreakableFloorFix`) | Final state **already correct**; withholding removes exceptions | small | low |
-| 18 | Prop-switch decor (`PropSwitchSync`) | **Possible** for destroyed valuables via transient ghost (policy exception) | medium | medium |
+| 18 | Prop-switch decor (`PropSwitchSync`) | **Possible** for destroyed valuables via transient ghost (policy exception; done: `PropSwitchGhostStep`) | medium | medium |
 | 19 | Steam lobby stay-in (`Lobby` G6) | **Already host-only**; close the unknown-id branch | small | low |
 | 20 | Join retry on GameClosed (`Lobby` G11) | **Not possible** to retry; can only shorten closed windows (done: `Cfg.SoftClose`) | small | low |
 | 21 | Tumble launch level (cosmetic) | **Possible**: targeted `SetupRPC` refresh | small | low |
@@ -491,7 +491,14 @@ Do **not** make Break buffered (it would throw on more joiners than today).
 
 Never use a cache-retention variant (stale ids, every later joiner affected). Live test: OverlapSphere sees a ghost dispatched in the same frame as W3; no duplicate-id log.
 
-**Not covered**: a carried/moved valuable off its centre, and the reverse mismatch (joiner parented a valuable the host shows as decor).
+**Implemented** (`src/Host/Steps/Level/PropSwitchGhostStep.cs`, `Cfg.PropSwitchGhost`). Differences from the plan, from the 2026-11-18 decompile:
+
+- The joiner matches `ValuableDirector.valuableList` by `spawnPosition` (the Awake position), not what lies near the volume now, so a carried valuable is *not* lossy: its cached 202 spawns it at the volume. Only destroyed ones need a ghost.
+- `valuableList` is filled in `ValuableObject.Start`, and W3's routine handles its first volumes inside the RPC. The ghosts go out at 445 and W3 waits 0.5 s; a hitch that dispatches both in one frame just leaves the decor.
+- No `AllocateViewID` reservation: a postfix removes a ghost whose id the host hands out (204 before the new 202, same channel). Removal is event-driven (the joiner's `VolumesAndSwitchReadyRPC`), with a fallback at InScene 890 and a 6 s expiry.
+- One ghost per switch (one active child flips the whole switch), only for switches that show the valuable side on the host with no live valuable/cosmetic matching any of their volumes; skipped when the spot overlaps players or physics objects on the host, when an id is in `ChildDestroyLog`, and for modded joiners.
+
+**Not covered**: the reverse mismatch (joiner parented a valuable the host shows as decor), a spot that is occupied on the host at join time, and a ghost the joiner dispatches in the same frame as W3.
 
 ---
 

@@ -63,6 +63,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
   | `FogTour` | Explored map rooms |
   | `ExtractionReplay` | Used extraction points |
   | `VehicleRebuild` | Wrecked vehicles |
+  | `PropSwitchGhost` | Empty spots where a valuable was taken (instead of furniture only the joiner sees) |
   | `BlenderPop` | Popped blenders |
   | `BroomBreak` | Triggered wizard brooms |
   | `ClownFanout` | Clown trap count |
