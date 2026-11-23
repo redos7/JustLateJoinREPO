@@ -95,10 +95,12 @@ Steps run once per joiner per level, ordered by `Order`. The runner checks that 
 | InScene | 100–199 | Stats (E1); 150 tumble launch refresh (item 21) |
 | InScene | 200–299 | Steam lobby (G6) |
 | InScene | 300–399 | Modules (W1) |
+| InScene | 445 | Prop-switch ghosts: targeted 202 of taken valuables, then W3 waits 0.5 s (item 18, `Vanilla.PropSwitchGhost`) |
 | InScene | 450 | Volumes (W3) |
 | InScene | 460 | Wrecked vehicle rebuild: targeted 204 + 202 (item 12, `Vanilla.VehicleRebuild`) |
 | InScene | 500 | Child destroys (W4) |
 | InScene | 850 | Joiner's own health, early (item 4) |
+| InScene | 890 | Prop-switch ghosts removed (204) if the joiner's `VolumesAndSwitchReadyRPC` has not removed them yet (item 18) |
 | InScene | 900 | Loading-animation release (P6); the host avatar's flag is owned by `HostHold` when work is registered |
 | Generated | 50 | NavMesh (W2, after the joiner is out of Load: audit [11]) |
 | Generated | 90 | The joiner's own max health and health (audit [6]/[9]) |
