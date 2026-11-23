@@ -26,7 +26,7 @@ Nothing here has been run in game. Every item lists what must be tested live bef
 | 11 | Clown warning count (`GimmickJoinerFixes` SubClownCounts) | **Possible, exact**: host-side targeted fan-out of `TouchNoseRPC` + modelled replay | medium | low |
 | 12 | Wrecked vehicle (`ModChannel` WreckedVehicles) | **Possible**: targeted 204 + 202 re-instantiate on the joiner (policy exception) | medium | medium |
 | 13 | Popped blender cap / bill soup | **Partial**: Pop→empty pair behind hold; the money mesh is not reachable | medium | medium |
-| 14 | Enemy registration (`EnemyJoinerRegistration`) | **Partial**: cached `EnemySpawnTargetRPC(0)`; later avatars only eventually | small / medium | low / med |
+| 14 | Enemy registration (`EnemyJoinerRegistration`) | **Partial**: cached `EnemySpawnTargetRPC(0)` (done); later avatars now registered by the game itself (14b/14c obsolete) | small | low |
 | 15 | Own grab strength / throw / range (`PlayerFixes` P10, rejoiners) | **Possible** with withhold-then-`TesterUpgradeCommandRPC` | medium | medium |
 | 16 | Generated-gated stat reads (`UpgradeReadFix`) | **Already ordered** in the normal path; close two small races | small | low |
 | 17 | Breakable floor during load (`BreakableFloorFix`) | Final state **already correct**; withholding removes exceptions | small | low |
@@ -426,6 +426,8 @@ Camera shakes are no-ops outside Main; enemy investigate is a local SemiEyes gla
 - **Unverified server behaviour**: whether Photon caches and replays an event raised with `Receivers = MasterClient`. Live test with a logging client. Fallback: `Receivers = Others` (harmless: all clients are past `EnemySpawnReady`, and target 0 only re-registers).
 - Never remove early with `{0: lgViewID}` (would also remove N and GenerateDone); the per-level wipe removes it.
 
+**Obsolete (14b and 14c), checked against the 2026-11-18 build.** The game fixed the problem itself: `PlayerAvatar.Awake` now calls `Enemy.PlayerAdded` for its own view on every spawned `EnemyParent`, so a later avatar is registered on every client the moment it appears there. `EnemyOnScreen.Logic` and `GetOnScreen` read the dictionaries with `TryGetValue`, so a missing key no longer throws. And off the master the dictionaries only ever hold `false` (`OnScreenPlayerUpdateRPC` goes to the master only), with the AI that reads them running on the master. Nothing is left for 14b or 14c to fix; neither is implemented. What remains is the joiner's *own* enemies whose `Setup` completed with nobody registered (`EnemySyncRegistrationStep`, 740, and 14a); 14a's server-side replay still needs its live test. The original plans are kept below for reference.
+
 **14b (medium, opt-in): later avatar on an already-registered vanilla client** (`EnemyOnScreen.Logic` throws on a missing key, `acs/EnemyOnScreen.cs:134-147`). Only eventual recovery is possible (see Not possible). Ghost `EnemyParent` per vanilla in-level client A when a later joiner B enters:
 
 - Pick a type present this level whose root `ObservedComponents == [EnemyParent]`, `EnableObject` is an ancestor of Enemy/EnemyOnScreen, no director/sibling-counting/2D audio (exclude Birthday Boy, Thin Man, Ceiling Eye, Gnome/Bang directors, Floater), `InstantiationData == null`.
@@ -542,7 +544,7 @@ Gameplay launch force is applied on the master with the host's value (`acs/Playe
 | Joiner's **own** avatar loading flag | OwnerOnly and owned by the joiner; lending its own view flips `IsMine` (`pun/PhotonView.cs:144-199`). |
 | Exact popped-blender look (money mesh) | Requires ~12 s of Active with the blade hurt collider live (`acs/BlenderValuable.cs:178-238`). |
 | Wrecking the joiner's existing vehicle copy | `vehicleExistenceTimer` only grows (`acs/ItemVehicle.cs:1620, 3106-3109`); a step up after 3 s spawns an explosion. |
-| Race-free registration of a later avatar on vanilla in-level clients | The new avatar reaches each client through its own owner's 202 (`acs/PlayerAvatar.cs:368`); the host reacts at least one RTT later; running `Logic` ticks every 0.25 s and throws (`acs/EnemyOnScreen.cs:134-149`). Restarting `Logic` on a spawned enemy needs a visible respawn. |
+| Race-free registration of a later avatar on vanilla in-level clients | *Fixed by the game in the 2026-11-18 build (see item 14).* The new avatar reaches each client through its own owner's 202 (`acs/PlayerAvatar.cs:368`); the host reacts at least one RTT later; running `Logic` ticks every 0.25 s and throws (`acs/EnemyOnScreen.cs:134-149`). Restarting `Logic` on a spawned enemy needs a visible respawn. |
 | Repairing a count after a vanilla joiner already double-counted a TaxReturn | The counter only increments (`acs/RoundDirector.cs:237`); the flag can only be set while `counter != points-1`. Only prevention (item 8) works. |
 | Removing the extraction `roomVolume` an Active pre-roll turns on | Only Extracting's stateEnd clears it (`acs/ExtractionPoint.cs:2629`); reaching it runs hurt colliders and the tube-hit flag. |
 | Retry after GameClosed (G11) | See item 20. |
@@ -558,7 +560,7 @@ Gameplay launch force is applied on the master with the host's value (`acs/Playe
 3. S4 + item 11, item 17.
 4. Item 8 (extraction), then S5 + item 9 (fog). Both need `HostHold` proof and live testing.
 5. S3 + item 12, item 13, item 15, item 14a.
-6. Opt-in only: item 14b/14c, item 18, item 6 C/D, item 20 split close.
+6. Opt-in only: item 14b/14c (obsolete, see item 14), item 18, item 6 C/D, item 20 split close.
 
 Each item gets its own config switch and its own patch class (`Plugin.PatchPass`), so a failed target only disables that fix. Update `docs/sync-coverage/README.md` (the 3 "impossible" gaps become host-fixable: items 1, 8, 9) and `docs/DESIGN.md` (new steps in the order table, policy exceptions).
 
