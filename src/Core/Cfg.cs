@@ -170,7 +170,7 @@ namespace LateJoin.Core
             VoiceMixerRepair = c.Bind("Vanilla", "VoiceMixerRepair", true,
                 "Host: make sure a vanilla joiner hears players who joined earlier in the same level (re-applies their voice with a hidden revive message).");
             HotbarGuard = c.Bind("Vanilla", "HotbarGuard", true,
-                "Host: a joiner without the mod cannot use the hotbar in the level they joined into (the item stays in their hand). Their hotbar slots usually fail to register on a late join, and an item put into such a slot disappears until the next level. Off = vanilla behaviour.");
+                "Host: watch the hotbar of a joiner without the mod in the level they joined into. A late join can skip registering their hotbar slots; then an item put into a slot disappears until the next level. Their hotbar works normally until the host has proof it is broken (they try to store a second item in a slot that already holds one): then the host gives the hidden items back and answers no more hotbar requests from them in that level. Off = vanilla behaviour.");
             LoadingWatchdog = c.Bind("Vanilla", "LoadingWatchdog", true,
                 "Host: re-send the other players' 'loading done' messages (at most twice) to a joiner whose loading screen seems stuck.");
             GhostRepair = c.Bind("Vanilla", "GhostRepair", true,

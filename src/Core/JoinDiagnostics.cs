@@ -58,6 +58,9 @@ namespace LateJoin.Core
             internal bool WarnedSilent;
             internal bool Survived;
             internal string Kick;
+            /// <summary>Loading status: Events and realtime at the last status line (rate since then).</summary>
+            internal int EventsAtStatus;
+            internal float StatusAt = -1f;
         }
 
         private static readonly Dictionary<int, Record> Records = new Dictionary<int, Record>();
@@ -79,6 +82,11 @@ namespace LateJoin.Core
         private static string _pendingNotice;
         private static float _menuReadySince = -1f;
         private static bool _subscribed;
+        /// <summary>Every event the host received from other players (not Join/Leave): roughly what a joiner's client must dispatch too.</summary>
+        private static long _roomEvents;
+        private static long _roomEventsAtSample;
+        private static float _roomSampleAt = -1f;
+        private static float _roomRate = -1f;
         private static string _fileChecked;
 
         private static bool On => Cfg.JoinDiagnostics != null && Cfg.JoinDiagnostics.Value;
@@ -298,10 +306,12 @@ namespace LateJoin.Core
         {
             try
             {
-                if (Records.Count == 0 || ev == null) return;
+                if (ev == null) return;
                 byte code = ev.Code;
                 // Join (255) and Leave (254) carry the actor as sender but are the server's, not theirs.
                 if (code == EventCode.Join || code == EventCode.Leave) return;
+                _roomEvents++;
+                if (Records.Count == 0) return;
                 int sender = ev.Sender;
                 if (sender <= 0 || !Records.TryGetValue(sender, out var r)) return;
                 float now = Time.realtimeSinceStartup;
@@ -444,8 +454,106 @@ namespace LateJoin.Core
                     }
                 }
                 ShowPendingNotice(now);
+                SampleRoomRate(now);
+                LoadingStatus(now);
             }
             catch (Exception e) { Log.Debug("join diagnostics tick failed: " + e.GetBaseException().Message); }
+        }
+
+        // ---- loading status ---------------------------------------------------------------------------------
+
+        /// <summary>First status line this long after entering (a normal join is done in 5-25 s), then every StatusEvery.</summary>
+        private const float StatusAfter = 15f, StatusEvery = 10f;
+        /// <summary>A client in a scene sends several events a second (avatar serialization alone is ~10/s); below this it is crawling.</summary>
+        private const float CrawlRate = 2f;
+
+        private static void SampleRoomRate(float now)
+        {
+            if (_roomSampleAt < 0f) { _roomSampleAt = now; _roomEventsAtSample = _roomEvents; return; }
+            float dt = now - _roomSampleAt;
+            if (dt < 5f) return;
+            _roomRate = (_roomEvents - _roomEventsAtSample) / dt;
+            _roomSampleAt = now;
+            _roomEventsAtSample = _roomEvents;
+        }
+
+        /// <summary>
+        /// Field records 2026-11-23..26: 7 of 41 failed late joins sat in InScene for 38-120 s without ever reporting their
+        /// modules, while sending 0.2-0.5 events a second (a client in a scene sends ~10+): their game was frozen or crawling
+        /// while it built the level, and the leave line only showed the end state. So while a joiner is still loading, one line
+        /// every 10 s says how fast it is talking, how much the room sends that its client has to dispatch too (the host
+        /// receives the same broadcasts), and, once its level is built, which loading-done flags it may still be waiting for.
+        /// Host only, log and join record file only, no network effect.
+        /// </summary>
+        private static void LoadingStatus(float now)
+        {
+            if (!Net.IsHost) return;
+            foreach (var e in JoinTracker.Entries.ToList())
+            {
+                if (e == null || e.Phase >= JoinPhase.Joined || !Records.TryGetValue(e.Actor, out var r) || r.Lobby) continue;
+                float age = now - r.EnteredAt;
+                if (age < StatusAfter) continue;
+                if (r.StatusAt >= 0f && now - r.StatusAt < StatusEvery) continue;
+                float since = r.StatusAt >= 0f ? now - r.StatusAt : age;
+                int delta = r.Events - (r.StatusAt >= 0f ? r.EventsAtStatus : 0);
+                r.StatusAt = now;
+                r.EventsAtStatus = r.Events;
+                float rate = since > 0.1f ? delta / since : 0f;
+                float silent = r.Events == 0 ? age : age - r.LastAt;
+                string verdict = silent >= SilentSeconds ? $"FROZEN or cut off: nothing from them for {silent:0}s"
+                    : rate < CrawlRate ? "CRAWLING: their game is running only a few frames a second"
+                    : "their game is running";
+                string line = $"loading status: {r.Name} ({r.Actor}) {age:0}s in: {JoinTracker.Describe(e)}; "
+                              + $"they sent {rate:0.0}/s ({r.Events} total, last {silent:0.0}s ago) -> {verdict}; "
+                              + $"room traffic {(_roomRate < 0f ? "?" : _roomRate.ToString("0"))}/s at the host; {Waiting(e)}";
+                Log.Info(line);
+                WriteFile(line);
+            }
+        }
+
+        /// <summary>What the joiner's LoadingUI may still wait for (acs/LoadingUI.cs LateUpdate: every PlayerList avatar's flag).</summary>
+        private static string Waiting(JoinEntry e)
+        {
+            try
+            {
+                if (e.Phase < JoinPhase.InScene) return "scene not up yet";
+                if (e.ModulesReadyLevel != JoinTracker.LevelSerial) return "still building the level";
+                var gd = GameDirector.instance;
+                var lg = LevelGenerator.Instance;
+                var lvl = lg != null ? lg.Level : null;
+                if (gd == null || lvl == null || !(SemiFunc.RunIsLevel(lvl) || SemiFunc.IsLevelShop(lvl) || SemiFunc.IsLevelArena(lvl)))
+                    return "no loading flags needed here";
+                var missing = new List<string>();
+                int avatars = 0;
+                foreach (var a in gd.PlayerList)
+                {
+                    var pv = a != null ? a.photonView : null;
+                    if (pv == null || pv.Owner == null || pv.Owner.ActorNumber == e.Actor) continue;
+                    avatars++;
+                    string who = pv.Owner.NickName;
+                    if (pv.Owner.IsLocal && Host.Barriers.HostHold.Holding(e)) { missing.Add($"{who} (host, held on purpose)"); continue; }
+                    if (e.Spent($"P6:{JoinTracker.LevelSerial}:{pv.ViewID}")) continue;
+                    // Not sent by the host: only the owner's own live send (when its loading ends) sets it on the joiner.
+                    var other = JoinTracker.Get(pv.Owner);
+                    missing.Add(other != null ? $"{who} (also loading: {other.Phase})" : $"{who} (not sent{(a.levelAnimationCompleted ? "" : ", host copy not done either")})");
+                }
+                return missing.Count == 0
+                    ? $"every loading-done flag sent ({avatars} avatars){(e.WatchdogRounds > 0 ? $", watchdog re-sent {e.WatchdogRounds}x" : "")}"
+                    : $"may still wait for: {string.Join(", ", missing)}";
+            }
+            catch (Exception ex) { return "flags unavailable: " + ex.GetBaseException().Message; }
+        }
+
+        /// <summary>Short cause for a joiner who left before finishing, for the leave line.</summary>
+        private static string LoadingVerdict(Record r, JoinEntry e, float inRoom, float silent)
+        {
+            if (r.SpawnedAt < 0f) return r.Events == 0 ? "never talked to the room (connection)" : "scene never came up";
+            if (silent >= SilentSeconds) return $"frozen or cut off ({silent:0}s silent)";
+            float rate = inRoom > 0.1f ? r.Events / inRoom : 0f;
+            if (e.ModulesReadyLevel != JoinTracker.LevelSerial)
+                return rate < CrawlRate ? $"crawled while building the level ({rate:0.0} events/s)" : "left while building the level";
+            if (Host.Barriers.HostHold.Holding(e)) return "left behind the held loading screen";
+            return "left after their level was built";
         }
 
         /// <summary>
@@ -471,7 +579,7 @@ namespace LateJoin.Core
                 sb.Append(r.SpawnedAt >= 0f ? $", scene up at {r.SpawnedAt:0.0}s" : ", scene never up");
                 string phases = Phases(r);
                 if (phases.Length > 0) sb.Append(", " + phases);
-                if (e != null) sb.Append($"; still pending: {JoinTracker.Describe(e)}");
+                if (e != null) sb.Append($"; still pending: {JoinTracker.Describe(e)}; verdict: {LoadingVerdict(r, e, inRoom, silent)}");
                 if (r.Kick != null) sb.Append($"; kicked: {r.Kick}");
                 sb.Append($"; host in the {Scene()}, gate {Host.Gate.GateController.Describe()}, room {room?.PlayerCount}/{room?.MaxPlayers}, room age {RoomAgeMinutes():0}min, cache {Tally()}");
                 string line = sb.ToString();
