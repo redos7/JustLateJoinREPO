@@ -428,6 +428,7 @@ namespace LateJoin.Core
                 return;
             }
             JoinDiagnostics.Tick();
+            Host.Gate.VoiceServerWatch.Tick();
             if (SemiFunc.RunIsLobbyMenu())
             {
                 // The lobby menu is vanilla's job (it already supports joining there). levelCurrent already says
@@ -838,6 +839,7 @@ namespace LateJoin.Core
             // levelCurrent reads "lobby menu" during the game-over transition too; a join landing there is still late.
             bool menu = SemiFunc.MenuLevel() && !(rm != null && rm.restarting);
             JoinDiagnostics.OnPlayerEntered(newPlayer, menu); // audit [0]/[10]: every join, the lobby menu included
+            Host.Gate.VoiceServerWatch.OnPlayerEntered(newPlayer);
             if (menu) return;
             var lg = LevelGenerator.Instance;
             var host = PlayerAvatar.instance;
@@ -858,6 +860,7 @@ namespace LateJoin.Core
         {
             var e = Get(otherPlayer);
             bool logged = JoinDiagnostics.OnPlayerLeft(otherPlayer, e);
+            Host.Gate.VoiceServerWatch.OnPlayerLeft(otherPlayer);
             if (e != null) Drop(e, "left the room", quiet: logged);
             if (otherPlayer != null)
             {
@@ -881,6 +884,7 @@ namespace LateJoin.Core
             _modulesReadyAt.Clear();
             ModChannel.ModdedActors.Clear();
             JoinDiagnostics.OnRoomChanged();
+            Host.Gate.VoiceServerWatch.OnRoomChanged();
         }
 
         public void OnRoomPropertiesUpdate(ExitGames.Client.Photon.Hashtable propertiesThatChanged) { }
@@ -896,6 +900,7 @@ namespace LateJoin.Core
             _modulesReadyAt.Clear();
             ModChannel.ModdedActors.Clear();
             JoinDiagnostics.OnRoomChanged();
+            Host.Gate.VoiceServerWatch.OnRoomChanged();
         }
         public void OnJoinRoomFailed(short returnCode, string message) { }
         public void OnJoinRandomFailed(short returnCode, string message) { }

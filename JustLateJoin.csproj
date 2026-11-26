@@ -36,6 +36,7 @@
     <Reference Include="Photon3Unity3D"><HintPath>$(GameManaged)\Photon3Unity3D.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="PhotonVoice.PUN"><HintPath>$(GameManaged)\PhotonVoice.PUN.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="PhotonVoice"><HintPath>$(GameManaged)\PhotonVoice.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="PhotonVoice.API"><HintPath>$(GameManaged)\PhotonVoice.API.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Facepunch.Steamworks.Win64"><HintPath>$(GameManaged)\Facepunch.Steamworks.Win64.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(GameManaged)\UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameManaged)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>

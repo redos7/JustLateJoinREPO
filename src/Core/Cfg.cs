@@ -105,9 +105,9 @@ namespace LateJoin.Core
             ReopenDelaySeconds = c.Bind("Join", "ReopenDelaySeconds", 3f,
                 "Host: seconds to wait after a level is fully generated before it becomes joinable.");
             AvoidBadServers = c.Bind("Join", "AvoidBadServers", true,
-                "Host: when you create a public lobby and Photon puts it on a game server where joining players kept losing their connection in your earlier lobbies (see BepInEx/JustLateJoin/servers.txt), ask Photon for another server, up to 5 times. Needs Debug.JoinRecordFile.");
+                "Host: when you create a public lobby and Photon puts it on a game server where joining players kept losing their connection in your earlier lobbies (see BepInEx/JustLateJoin/servers.txt), ask Photon for another server, up to 5 times. The same for the lobby's voice chat server (up to 3 times, 8 s apart, see voice-servers.txt). Needs Debug.JoinRecordFile.");
             AvoidServers = c.Bind("Join", "AvoidServers", "",
-                "Host: Photon game servers to refuse for a new public lobby, whatever their record: address prefixes separated by commas, for example 80.240.97 (a whole subnet) or 80.240.97.59 (one server). Empty = none.");
+                "Host: Photon game servers to refuse for a new public lobby and its voice chat, whatever their record: address prefixes separated by commas, for example 80.240.97 (a whole subnet) or 80.240.97.59 (one server). Empty = none.");
             LockToggleKey = c.Bind("Join", "LockToggleKey", KeyCode.None,
                 "Host: key that locks/unlocks late joining for the current run. None = no key.");
             KickBlockingJoiner = c.Bind("Join", "KickBlockingJoiner", true,

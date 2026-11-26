@@ -164,7 +164,7 @@ namespace LateJoin.Core
         /// on a subnet with a bad record gets the notice at once, in the lobby menu, before anyone has to be dropped.
         /// Host only, local file only, no network effect.
         /// </summary>
-        private static class ServerHistory
+        internal static class ServerHistory
         {
             private const int MinDrops = 5;
             private const float MinRate = 0.1f;

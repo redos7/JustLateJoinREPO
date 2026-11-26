@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- Host: voice chat has its own Photon server, picked when the host joins it, and some players cannot reach some of
+  them (the same problem as the lobby server): they hear nobody and nobody hears them. The host now logs the voice
+  server of every lobby and warns when a player is still not in the voice chat 45 s after joining. Those results are
+  kept per server in `BepInEx/JustLateJoin/voice-servers.txt`. When a new lobby's voice chat lands on a server with a
+  bad record (or one listed in `AvoidServers`), the host asks Photon for another one, up to 3 times. Joiners need
+  nothing installed.
+
 ## 1.1.0
 - Joiners now see the map tool of players who already had their map out when they joined, instead of it looking put
   away until that player next opens it (`MapToolSync`, on by default).
