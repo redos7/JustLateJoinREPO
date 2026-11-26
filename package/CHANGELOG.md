@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 - Host: voice chat has its own Photon server, picked when the host joins it, and some players cannot reach some of
   them (the same problem as the lobby server): they hear nobody and nobody hears them. The host now logs the voice
   server of every lobby and warns when a player is still not in the voice chat 45 s after joining. Those results are
