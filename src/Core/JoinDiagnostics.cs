@@ -61,6 +61,10 @@ namespace LateJoin.Core
             /// <summary>Loading status: Events and realtime at the last status line (rate since then).</summary>
             internal int EventsAtStatus;
             internal float StatusAt = -1f;
+            /// <summary>Send rate over the last RateWindow seconds (-1 until measured), for <see cref="Stalled"/>.</summary>
+            internal float Rate = -1f;
+            internal int EventsAtRate;
+            internal float RateAt = -1f;
         }
 
         private static readonly Dictionary<int, Record> Records = new Dictionary<int, Record>();
@@ -440,6 +444,13 @@ namespace LateJoin.Core
                 foreach (var r in Records.Values)
                 {
                     float age = now - r.EnteredAt;
+                    if (r.RateAt < 0f) { r.RateAt = now; r.EventsAtRate = r.Events; }
+                    else if (now - r.RateAt >= RateWindow)
+                    {
+                        r.Rate = (r.Events - r.EventsAtRate) / (now - r.RateAt);
+                        r.RateAt = now;
+                        r.EventsAtRate = r.Events;
+                    }
                     if (!r.WarnedSilent && r.Events == 0 && age > SilentWarnSeconds)
                     {
                         r.WarnedSilent = true;
@@ -466,6 +477,26 @@ namespace LateJoin.Core
         private const float StatusAfter = 15f, StatusEvery = 10f;
         /// <summary>A client in a scene sends several events a second (avatar serialization alone is ~10/s); below this it is crawling.</summary>
         private const float CrawlRate = 2f;
+
+        private const float RateWindow = 5f;
+        /// <summary>Not judged before this many seconds in the room (the scene load itself is a quiet few seconds).</summary>
+        private const float StalledAfter = 10f;
+
+        /// <summary>
+        /// For the join gate: a joiner whose scene is up but whose game is frozen (nothing for SilentSeconds) or crawling
+        /// (under CrawlRate events a second over the last RateWindow). False when diagnostics are off or nothing is known yet.
+        /// </summary>
+        internal static bool Stalled(int actor, out string why)
+        {
+            why = null;
+            if (!On || !Records.TryGetValue(actor, out var r) || r.Lobby || r.SpawnedAt < 0f) return false;
+            float age = Time.realtimeSinceStartup - r.EnteredAt;
+            if (age < StalledAfter) return false;
+            float silent = r.Events == 0 ? age : age - r.LastAt;
+            if (silent >= SilentSeconds) { why = $"frozen, nothing for {silent:0}s"; return true; }
+            if (r.Rate >= 0f && r.Rate < CrawlRate) { why = $"crawling, {r.Rate:0.0} events/s"; return true; }
+            return false;
+        }
 
         private static void SampleRoomRate(float now)
         {

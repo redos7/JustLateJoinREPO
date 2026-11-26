@@ -26,7 +26,7 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> AllowInLevel;
         internal static ConfigEntry<bool> CloseWhenAllExtracted;
         internal static ConfigEntry<bool> CloseWhenAllDead;
-        internal static ConfigEntry<bool> OneJoinerAtATime;
+        internal static ConfigEntry<int> MaxLoadingJoiners;
         internal static ConfigEntry<bool> SoftClose;
         internal static ConfigEntry<float> ReopenDelaySeconds;
         internal static ConfigEntry<KeyCode> LockToggleKey;
@@ -98,8 +98,9 @@ namespace LateJoin.Core
                 "Host: close the game once every extraction point is done (the level is about to end).");
             CloseWhenAllDead = c.Bind("Join", "CloseWhenAllDead", true,
                 "Host: close the game while everybody is dead, so a joiner cannot cancel the game over.");
-            OneJoinerAtATime = c.Bind("Join", "OneJoinerAtATime", true,
-                "Host: close the game while a joiner is still loading, then reopen. Stops one slow joiner from stalling another. A joiner that has not built its level yet keeps the game closed even when this is off.");
+            // Replaces OneJoinerAtATime (default on), so saved configs do not keep the old one-joiner limit.
+            MaxLoadingJoiners = c.Bind("Join", "MaxLoadingJoiners", 0,
+                "Host: how many players may be loading in at the same time; 0 = no limit. Several can join at once: one who enters while another is still building the level only plays a few seconds without fog and music until that one is done. The game still closes while a joiner's build looks stuck (frozen, crawling or over 45 s), or while everyone is already waiting for one.");
             SoftClose = c.Bind("Join", "SoftClose", true,
                 "Host: when the game closes only because a joiner is loading or every extraction is done, first hide and lock the Steam lobby and keep the room itself open for up to 15 s, until anyone already let into the Steam lobby has arrived. Without this, a friend who clicked Join Game in that moment gets a \"game closed\" popup.");
             ReopenDelaySeconds = c.Bind("Join", "ReopenDelaySeconds", 3f,

@@ -173,17 +173,45 @@ namespace LateJoin.Core
         }
 
         /// <summary>
-        /// A pending joiner that still blocks reopening the room: not yet ModulesReady in this level. An excluded one counts
-        /// too while it never sent ModulesReadyRPC here: every client's Generate() waits for that RPC from each room player,
-        /// so the next joiner would hang behind them (#13).
+        /// Pending joiners still loading in: not yet ModulesReady in this level. An excluded one counts too while it never sent
+        /// ModulesReadyRPC here. Cfg.MaxLoadingJoiners caps this (0 = no cap).
         /// </summary>
-        internal static bool AnyJoinerLoading => Entries.Any(e => e.Phase < JoinPhase.ModulesReady && (!e.Excluded || e.ModulesReadyLevel != LevelSerial));
+        internal static int LoadingJoinerCount => Entries.Count(e => e.Phase < JoinPhase.ModulesReady && (!e.Excluded || e.ModulesReadyLevel != LevelSerial));
+
+        /// <summary>An unbuilt joiner whose build has run this long since it entered counts as stalled for the gate.</summary>
+        private const float StalledBuildSeconds = 45f;
+        /// <summary>A stalled unbuilt joiner that holds a later joiner's level setup this long after entering may be kicked (IsBlocking).</summary>
+        private const float StalledKickSeconds = 60f;
 
         /// <summary>
-        /// Item 6 B: a pending joiner that has not sent ModulesReadyRPC in this level. A new joiner's Generate would wait for it
-        /// (acs/LevelGenerator.cs:512-517), so the gate stays closed on this whatever OneJoinerAtATime says.
+        /// Item 6 B (#13), parallel joins: every client's Generate parks at acs/LevelGenerator.cs:514 until each room player's
+        /// ModulesReadyRPC arrived. A late joiner's loading does NOT wait there: it ends through the host's buffered GenerateDone
+        /// once its own nav mesh (NavMeshSetupRPC, buffered) and map are ready (LocalSetupReady, :390-400, :2766-2786). Only
+        /// EnvironmentDirector/PostProcessing/LevelMusic/ConstantMusic.Setup (:519-522) come after the barrier. So a joiner who
+        /// enters while another is still building plays a few seconds without fog, grading and music until that one reports,
+        /// which is cheap while the builder is healthy. The gate therefore stays closed only for an unbuilt joiner that
+        /// everyone already waits for (in the room for this level's Generate), that timed out, or whose build looks stalled
+        /// (frozen or crawling per JoinDiagnostics, or unbuilt for StalledBuildSeconds): a newcomer would sit without fog and
+        /// music until that one is kicked or leaves.
         /// </summary>
-        internal static bool AnyUnreported => Entries.Any(e => e.ModulesReadyLevel != LevelSerial && e.Phase < JoinPhase.ModulesReady);
+        internal static bool AnyBlockingUnbuilt(out string who)
+        {
+            who = null;
+            float now = Time.realtimeSinceStartup;
+            foreach (var e in Entries)
+            {
+                if (e.ModulesReadyLevel == LevelSerial || e.Phase >= JoinPhase.ModulesReady) continue;
+                string why = null;
+                if (e.CarriedOverLevel || e.EnteredBeforeGenerated) why = "everyone waits for their level setup";
+                else if (e.Excluded) why = "timed out";
+                else if (now - e.EnteredAt > StalledBuildSeconds) why = $"still building after {now - e.EnteredAt:0}s";
+                else if (JoinDiagnostics.Stalled(e.Actor, out string s)) why = s;
+                if (why == null) continue;
+                who = $"{e.Name}: {why}";
+                return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// This actor's game loaded the current level's scene straight from the menu (a late join into this level, or into its
@@ -555,7 +583,10 @@ namespace LateJoin.Core
             }
             else
             {
-                if (!e.Excluded) return false; // a slow but healthy joiner only costs them a few seconds of fog and music
+                // A slow but healthy joiner only costs them a few seconds of fog and music. With parallel joins a stalled one
+                // (frozen or crawling, unbuilt past StalledKickSeconds; field records: none of those ever finished) would cost
+                // every later joiner fog and music until its 4-minute timeout, so it counts as blocking from then on.
+                if (!e.Excluded && !(Time.realtimeSinceStartup - e.EnteredAt > StalledKickSeconds && JoinDiagnostics.Stalled(e.Actor, out _))) return false;
                 foreach (var kv in _modulesReadyAt)
                 {
                     if (kv.Key == e.Actor || kv.Value.ready < e.EnteredAt || Net.PlayerByActor(kv.Key) == null) continue;
@@ -600,7 +631,7 @@ namespace LateJoin.Core
 
         /// <summary>
         /// Audit [7]/[9]: a joiner that timed out without ever sending ModulesReadyRPC in this level can never become playable
-        /// here. It keeps the gate shut (AnyUnreported) and, carried over, would stall every client's next Generate. Exclude
+        /// here. It keeps the gate shut (AnyBlockingUnbuilt) and, carried over, would stall every client's next Generate. Exclude
         /// only makes sense once it has built the level, so it is kicked whatever TimeoutAction says.
         /// </summary>
         private static void KickUnbuilt(JoinEntry e)
@@ -852,8 +883,10 @@ namespace LateJoin.Core
             _entries[e.Actor] = e;
             var room = PhotonNetwork.CurrentRoom;
             Log.Info($"{e.Name} ({e.Actor}) is joining late{(e.EnteredDuringTransition ? " (during a transition)" : "")}, room {room?.PlayerCount}/{room?.MaxPlayers}");
-            // Audit [16]: a fresh entry is unreported, so the gate wants the room closed; close now instead of on its next tick.
-            Host.Gate.GateController.CloseNow("a joiner is loading");
+            // Audit [16]: close now instead of on the gate's next tick, but only when this entry fills the cap
+            // (Cfg.MaxLoadingJoiners; 0 = joiners may load in parallel, see AnyBlockingUnbuilt).
+            int max = Cfg.MaxLoadingJoiners.Value;
+            if (max > 0 && LoadingJoinerCount >= max) Host.Gate.GateController.CloseNow("a joiner is loading");
         }
 
         public void OnPlayerLeftRoom(Player otherPlayer)

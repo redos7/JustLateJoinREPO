@@ -15,7 +15,7 @@ Only the host needs the mod. Joiners can run the vanilla game. If a joiner also 
 | Level loading or level change | No. The game waits for every player here, so a joiner would stall everyone. The game reopens a few seconds after the new level is up. |
 | Arena, game over, everyone dead, every extraction done | No |
 
-While someone is still loading in, the game stays closed to other joiners (`OneJoinerAtATime`) and reopens once they are through. Your lobby type is respected: a public game shows up in the server list again, while friends-only and private games stay that way. Steam invites and "Join Game" work while the game is open.
+Several players can load in at the same time (cap it with `MaxLoadingJoiners`). The game only closes while someone's load looks stuck, and reopens once they are through or gone. Your lobby type is respected: a public game shows up in the server list again, while friends-only and private games stay that way. Steam invites and "Join Game" work while the game is open.
 
 A late joiner spawns at the level's normal spawn point (the truck). The `SpawnLocation` setting can place them next to the host instead.
 
@@ -38,7 +38,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - `AllowInTruck`, `AllowInShop`, `AllowInLevel`: where people can join.
 - `CloseWhenAllExtracted`: close once every extraction point is done, because the level is about to end.
 - `CloseWhenAllDead`: close while everyone is dead, so a joiner cannot cancel the game over.
-- `OneJoinerAtATime`: close while a joiner is still loading.
+- `MaxLoadingJoiners`: how many players may be loading in at once (0 = no limit, the default).
 - `SoftClose`: when the game closes only because a joiner is loading or every extraction is done, it first leaves the server list and locks the Steam lobby, and keeps the room open for up to 15 s for anyone the Steam lobby already let in. They get in instead of a "game closed" popup.
 - `ReopenDelaySeconds`: how long to wait after a level is up before it becomes joinable.
 - `LockToggleKey`: a key that locks or unlocks late joining for the current run. The default `None` means no key.
