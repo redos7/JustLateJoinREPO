@@ -523,7 +523,7 @@ The vanilla receiver cannot be made a no-op (`acs/RunManagerPUN.cs:57-69` → `J
 
 **Implemented** (`Applied.Closing`, `Cfg.SoftClose`). Differences from the plan: the phase-2 test matches Steam members to Photon players by Steam id (a Photon player with no known id cancels one member) instead of comparing counts, so Photon-only players do not hide a Steam entrant; "a joiner has not built its level yet" is soft too, because it is the reason reported first when a joiner enters (`CloseNow`); S7 is now checked after the payout check so the hard reason wins.
 
-Do **not** relax `OneJoinerAtATime` (vanilla joiners would hang at `acs/LevelGenerator.cs:514`; `AnyJoinerLoading` is already the minimal predicate).
+Do **not** relax `OneJoinerAtATime` (vanilla joiners would hang at `acs/LevelGenerator.cs:514`; `AnyJoinerLoading` is already the minimal predicate). *(Superseded 2026-11-26: a late joiner does not hang there; its loading ends through the buffered `GenerateDone` and only fog, grading and music wait at :514. Parallel joins are on, see `JoinTracker.AnyBlockingUnbuilt`.)*
 
 ---
 

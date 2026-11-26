@@ -7,6 +7,20 @@
   kept per server in `BepInEx/JustLateJoin/voice-servers.txt`. When a new lobby's voice chat lands on a server with a
   bad record (or one listed in `AvoidServers`), the host asks Photon for another one, up to 3 times. Joiners need
   nothing installed.
+- Host: joiners without the mod keep their hotbar in the level they join into. Before, the host refused all their
+  hotbar requests for that level, because a late join can skip registering the slots. Now it lets the hotbar work
+  until it has proof the slots are broken (the player tries to store a second item in a slot that already holds one).
+  Then it gives the hidden items back into their hands and stops answering their hotbar for that level. A player whose
+  slots work (most of them) gets a normal hotbar (`Vanilla.HotbarGuard`).
+- Host: several players can now load in at the same time. Before, the game closed to everyone else until a joiner
+  had built their level. A player who enters while another is still building only plays a few seconds without fog and
+  music until that one is done. The game still closes while someone's build looks stuck (frozen, crawling or over
+  45 s). A stuck builder that keeps a later joiner without fog and music is removed after 60 s instead of after its
+  4-minute timeout. `OneJoinerAtATime` is replaced by `MaxLoadingJoiners` (0 = no limit, the default).
+- Host log: a joiner who is still loading after 15 s gets a `loading status` line every 10 s. It shows how fast their
+  game is sending (frozen, crawling or running), how much traffic the room has, and which loading-done flags they may
+  still be waiting for. A joiner who leaves while loading gets a short verdict on their leave line. Both also go to the
+  join record file.
 
 ## 1.1.0
 - Joiners now see the map tool of players who already had their map out when they joined, instead of it looking put

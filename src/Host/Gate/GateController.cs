@@ -132,12 +132,14 @@ namespace LateJoin.Host.Gate
                     // S7, after the payout check so that hard reason wins while the last extraction pays out.
                     if (Cfg.CloseWhenAllExtracted.Value && rd != null && rd.allExtractionPointsCompleted) { reason = "all extractions done"; soft = true; return false; }
                 }
-                // Item 6 B (#13): a new joiner's Generate waits for every room player's ModulesReadyRPC, so a joiner that has
-                // not sent it here keeps the room closed even with OneJoinerAtATime off. Soft (item 20): from an open gate this
-                // only turns true when a new joiner enters, and a Steam entrant let in meanwhile only waits for it to build. A
-                // joiner carried over unbuilt keeps a gate that the level change already closed (hard) closed.
-                if (JoinTracker.AnyUnreported) { reason = "a joiner has not built its level yet"; soft = true; return false; }
-                if (Cfg.OneJoinerAtATime.Value && JoinTracker.AnyJoinerLoading) { reason = "a joiner is still loading"; soft = true; return false; } // R12
+                // Item 6 B (#13): a new joiner's level setup (fog, grading, music only) waits for every room player's
+                // ModulesReadyRPC. Several joiners may load at once; only an unbuilt joiner that is stalled or that everyone
+                // already waits for keeps the room closed (JoinTracker.AnyBlockingUnbuilt). Soft (item 20): from an open gate
+                // a Steam entrant let in meanwhile still arrives. A joiner carried over unbuilt keeps a gate that the level
+                // change already closed (hard) closed.
+                if (JoinTracker.AnyBlockingUnbuilt(out string blocker)) { reason = $"a joiner has not built its level yet ({blocker})"; soft = true; return false; }
+                int maxLoading = Cfg.MaxLoadingJoiners.Value;
+                if (maxLoading > 0 && JoinTracker.LoadingJoinerCount >= maxLoading) { reason = $"{maxLoading} joiner(s) still loading (MaxLoadingJoiners)"; soft = true; return false; } // R12
 
                 reason = "joinable in the " + scene;
                 return true;
