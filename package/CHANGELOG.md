@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Host log: every player is now followed through every load, not only late joiners. That covers each level change
+  and anyone entering mid-level, through Reload, scene up, level built, spawned and playing. 20 s into a load, a
+  `load status` line every 10 s lists who has not reached the game yet: their last step, for how long, and whether
+  their game is frozen, crawling or running. Once everyone plays, or at the next level change, a `load summary` line
+  gives each player's times. Both also go to the join record file (`Debug.JoinDiagnostics`).
+
 ## 1.2.0
 - Host: voice chat has its own Photon server, picked when the host joins it, and some players cannot reach some of
   them (the same problem as the lobby server): they hear nobody and nobody hears them. The host now logs the voice

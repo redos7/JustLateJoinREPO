@@ -869,6 +869,7 @@ namespace LateJoin.Core
             var rm = RunManager.instance;
             // levelCurrent reads "lobby menu" during the game-over transition too; a join landing there is still late.
             bool menu = SemiFunc.MenuLevel() && !(rm != null && rm.restarting);
+            LoadTracker.OnPlayerEntered(newPlayer);
             JoinDiagnostics.OnPlayerEntered(newPlayer, menu); // audit [0]/[10]: every join, the lobby menu included
             Host.Gate.VoiceServerWatch.OnPlayerEntered(newPlayer);
             if (menu) return;
@@ -892,6 +893,7 @@ namespace LateJoin.Core
         public void OnPlayerLeftRoom(Player otherPlayer)
         {
             var e = Get(otherPlayer);
+            LoadTracker.OnPlayerLeft(otherPlayer);
             bool logged = JoinDiagnostics.OnPlayerLeft(otherPlayer, e);
             Host.Gate.VoiceServerWatch.OnPlayerLeft(otherPlayer);
             if (e != null) Drop(e, "left the room", quiet: logged);
@@ -916,6 +918,7 @@ namespace LateJoin.Core
             _menuArrivals.Clear();
             _modulesReadyAt.Clear();
             ModChannel.ModdedActors.Clear();
+            LoadTracker.OnRoomChanged();
             JoinDiagnostics.OnRoomChanged();
             Host.Gate.VoiceServerWatch.OnRoomChanged();
         }
@@ -932,6 +935,7 @@ namespace LateJoin.Core
             _menuArrivals.Clear();
             _modulesReadyAt.Clear();
             ModChannel.ModdedActors.Clear();
+            LoadTracker.OnRoomChanged();
             JoinDiagnostics.OnRoomChanged();
             Host.Gate.VoiceServerWatch.OnRoomChanged();
         }

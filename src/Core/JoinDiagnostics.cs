@@ -467,6 +467,7 @@ namespace LateJoin.Core
                 ShowPendingNotice(now);
                 SampleRoomRate(now);
                 LoadingStatus(now);
+                LoadTracker.Tick(now);
             }
             catch (Exception e) { Log.Debug("join diagnostics tick failed: " + e.GetBaseException().Message); }
         }
@@ -496,6 +497,17 @@ namespace LateJoin.Core
             if (silent >= SilentSeconds) { why = $"frozen, nothing for {silent:0}s"; return true; }
             if (r.Rate >= 0f && r.Rate < CrawlRate) { why = $"crawling, {r.Rate:0.0} events/s"; return true; }
             return false;
+        }
+
+        /// <summary>Short send-rate note for LoadTracker's status line (frozen / crawling / running).</summary>
+        internal static string RateText(int actor)
+        {
+            if (!Records.TryGetValue(actor, out var r)) return "rate ?";
+            float age = Time.realtimeSinceStartup - r.EnteredAt;
+            float silent = r.Events == 0 ? age : age - r.LastAt;
+            if (silent >= SilentSeconds) return $"FROZEN or cut off ({silent:0}s silent)";
+            if (r.Rate < 0f) return "rate ?";
+            return r.Rate < CrawlRate ? $"CRAWLING ({r.Rate:0.0}/s)" : $"running ({r.Rate:0}/s)";
         }
 
         private static void SampleRoomRate(float now)
@@ -792,7 +804,7 @@ namespace LateJoin.Core
 
         // ---- file -------------------------------------------------------------------------------------------
 
-        private static void WriteFile(string line)
+        internal static void WriteFile(string line)
         {
             if (Cfg.JoinRecordFile == null || !Cfg.JoinRecordFile.Value) return;
             try

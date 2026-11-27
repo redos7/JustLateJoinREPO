@@ -39,7 +39,23 @@ namespace LateJoin.Core
     {
         [HarmonyPostfix]
         [HarmonyWrapSafe]
-        private static void Postfix() => JoinTracker.Instance?.CheckNewLevel();
+        private static void Postfix()
+        {
+            JoinTracker.Instance?.CheckNewLevel();
+            LoadTracker.OnNewLevel();
+        }
+    }
+
+    // LoadTracker: every player tells the master its Reload scene is ready (acs/ReloadScene.cs:380-408).
+    [HarmonyPatch(typeof(ReloadScene), "PlayerReady")]
+    internal static class TrackReloadReady
+    {
+        [HarmonyPostfix]
+        [HarmonyWrapSafe]
+        private static void Postfix(PhotonMessageInfo _info)
+        {
+            if (Net.IsHost && _info.Sender != null) LoadTracker.Mark(_info.Sender, LoadTracker.Step.Reload);
+        }
     }
 
     [HarmonyPatch(typeof(NetworkManager), nameof(NetworkManager.PlayerSpawnedRPC))]
@@ -51,6 +67,7 @@ namespace LateJoin.Core
         {
             if (!Net.IsHost || _info.Sender == null) return;
             JoinDiagnostics.OnSceneSpawned(_info.Sender); // any scene, the lobby menu included
+            LoadTracker.Mark(_info.Sender, LoadTracker.Step.Scene);
             JoinTracker.Instance?.OnSceneSpawned(_info.Sender);
         }
     }
@@ -64,6 +81,7 @@ namespace LateJoin.Core
         private static void Prefix(RunManager __instance, bool __runOriginal)
         {
             if (!__runOriginal || __instance == null || __instance.restarting) return;
+            LoadTracker.OnChangeLevel();
             try { JoinTracker.Instance?.OnChangeLevel(); }
             catch (Exception e) { Log.Warn("unbuilt-joiner kick at ChangeLevel failed: " + e.GetBaseException().Message); }
         }
@@ -96,7 +114,9 @@ namespace LateJoin.Core
         [HarmonyWrapSafe]
         private static void Postfix(PhotonMessageInfo _info)
         {
-            if (Net.IsHost && _info.Sender != null) JoinTracker.Instance?.OnModulesReady(_info.Sender);
+            if (!Net.IsHost || _info.Sender == null) return;
+            LoadTracker.Mark(_info.Sender, LoadTracker.Step.Modules);
+            JoinTracker.Instance?.OnModulesReady(_info.Sender);
         }
     }
 
@@ -107,7 +127,9 @@ namespace LateJoin.Core
         [HarmonyWrapSafe]
         private static void Postfix(PhotonMessageInfo _info)
         {
-            if (Net.IsHost && _info.Sender != null) JoinTracker.Instance?.OnGenerated(_info.Sender);
+            if (!Net.IsHost || _info.Sender == null) return;
+            LoadTracker.Mark(_info.Sender, LoadTracker.Step.Spawned);
+            JoinTracker.Instance?.OnGenerated(_info.Sender);
         }
     }
 
@@ -141,7 +163,9 @@ namespace LateJoin.Core
         private static void Postfix(PlayerAvatar __instance, PhotonMessageInfo _info)
         {
             if (!Net.IsHost || _info.Sender == null || __instance == null) return;
-            if (__instance.photonView != null && __instance.photonView.Owner == _info.Sender) JoinTracker.Instance?.OnOwnLoadingDone(_info.Sender);
+            if (__instance.photonView == null || __instance.photonView.Owner != _info.Sender) return;
+            LoadTracker.Mark(_info.Sender, LoadTracker.Step.Spawned);
+            JoinTracker.Instance?.OnOwnLoadingDone(_info.Sender);
         }
     }
 
@@ -153,7 +177,9 @@ namespace LateJoin.Core
         private static void Postfix(PlayerAvatar __instance, PhotonMessageInfo _info)
         {
             if (!Net.IsHost || _info.Sender == null || __instance == null) return;
-            if (__instance.photonView != null && __instance.photonView.Owner == _info.Sender) JoinTracker.Instance?.OnJoined(_info.Sender);
+            if (__instance.photonView == null || __instance.photonView.Owner != _info.Sender) return;
+            LoadTracker.Mark(_info.Sender, LoadTracker.Step.Playing);
+            JoinTracker.Instance?.OnJoined(_info.Sender);
         }
     }
 }
