@@ -117,5 +117,6 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 
 - Build: `dotnet build -c Release`. It compiles against the game installed at `D:\SteamLibrary\steamapps\common\REPO`; pass `-p:GameManaged=<REPO_Data\Managed path>` for another install. The game assemblies are publicized at compile time.
 - Package: copy `bin/Release/netstandard2.1/JustLateJoin.dll` to `package/BepInEx/plugins/`, then run `python package/make_zip.py`.
+- CI: [.github/workflows/thunderstore-package.yml](.github/workflows/thunderstore-package.yml) builds the same zip on every push to main and pull request (a workflow artifact). Pushing a tag `vX.Y.Z` that matches the csproj and manifest versions also creates a GitHub release with the zip and that version's changelog. It compiles against `ci/game-refs.zip.gpg`, the game assemblies encrypted by `ci/pack-game-refs.ps1`; the passphrase is the `GAME_REFS_PASSPHRASE` repository secret. Re-run the script and commit the file when a game update changes what the mod uses.
 - Architecture and rules: [docs/DESIGN.md](docs/DESIGN.md).
 - What reaches a late joiner and how, for every networked method in the game: [docs/sync-coverage/](docs/sync-coverage/README.md).
