@@ -1,0 +1,110 @@
+# Builds JustLateJoin.dll and the Thunderstore zip (manifest.json, icon.png, README.md, CHANGELOG.md,
+# BepInEx/plugins/JustLateJoin.dll).
+#
+# - Every push to main, pull request and manual run: the zip is uploaded as a workflow artifact.
+# - A pushed tag vX.Y.Z (must match <Version> in the csproj and version_number in package/manifest.json):
+#   also creates a GitHub release with the zip attached and that version's CHANGELOG section as notes.
+#
+# The game assemblies come from ci/game-refs.zip.gpg (made by ci/pack-game-refs.ps1), decrypted with the
+# GAME_REFS_PASSPHRASE repository secret. Uploading to Thunderstore stays manual.
+name: Thunderstore package
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Check versions
+        id: ver
+        shell: bash
+        run: |
+          csproj=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' JustLateJoin.csproj | head -1)
+          manifest=$(python3 -c "import json;print(json.load(open('package/manifest.json',encoding='utf-8-sig'))['version_number'])")
+          echo "csproj $csproj, manifest $manifest"
+          if [ "$csproj" != "$manifest" ]; then
+            echo "::error::csproj Version ($csproj) != manifest version_number ($manifest)"; exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$manifest" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $manifest"; exit 1
+          fi
+          echo "version=$manifest" >> "$GITHUB_OUTPUT"
+
+      - name: Decrypt game references
+        shell: bash
+        env:
+          GAME_REFS_PASSPHRASE: ${{ secrets.GAME_REFS_PASSPHRASE }}
+        run: |
+          if [ -z "$GAME_REFS_PASSPHRASE" ]; then
+            echo "::error::GAME_REFS_PASSPHRASE secret is not set (pull requests from forks don't get it)"; exit 1
+          fi
+          if [ ! -f ci/game-refs.zip.gpg ]; then
+            echo "::error::ci/game-refs.zip.gpg is missing; run ci/pack-game-refs.ps1 and commit it"; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/Managed"
+          gpg --quiet --batch --yes --pinentry-mode loopback --passphrase "$GAME_REFS_PASSPHRASE" \
+            --decrypt --output "$RUNNER_TEMP/game-refs.zip" ci/game-refs.zip.gpg
+          unzip -q "$RUNNER_TEMP/game-refs.zip" -d "$RUNNER_TEMP/Managed"
+          rm "$RUNNER_TEMP/game-refs.zip"
+          ls -la "$RUNNER_TEMP/Managed"
+
+      - name: Build
+        run: dotnet build JustLateJoin.csproj -c Release "-p:GameManaged=$RUNNER_TEMP/Managed"
+
+      - name: Make Thunderstore zip
+        shell: bash
+        run: |
+          mkdir -p package/BepInEx/plugins
+          cp bin/Release/netstandard2.1/JustLateJoin.dll package/BepInEx/plugins/
+          python3 package/make_zip.py
+
+      - name: Remove game references
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/Managed"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JustLateJoin-${{ steps.ver.outputs.version }}
+          path: JustLateJoin-${{ steps.ver.outputs.version }}.zip
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # Notes: this version's section of package/CHANGELOG.md.
+          awk -v h="## $version" '$0==h{on=1;next} /^## /{if(on)exit} on' package/CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "JustLateJoin $version" > notes.md
+          gh release create "$GITHUB_REF_NAME" "dist/JustLateJoin-$version.zip" \
+            --title "JustLateJoin $version" --notes-file notes.md
