@@ -59,7 +59,7 @@ The host spawns a late avatar as soon as it appears. The joiner runs that `Spawn
 
 ### Loading status by the name (`LoadingStatusTag`, `Client.LoadingStatus`)
 
-A separate label to the right of `WorldSpaceUIPlayerName`'s text, drawn on this machine only. The stage comes from `LoadingPlayers.Stage`: on the host from `JoinTracker`, on other modded machines from who entered during this level and `LevelGenerator.ModulesReadyPlayerList`. It shows and fades with the name itself.
+A dark plate (`StatusPlate`) to the right of `WorldSpaceUIPlayerName`'s text, drawn on this machine only: the stage over a bar of three steps, the current one pulsing. The game shows names at 50 % opacity, which is too faint for small text over snow, so the plate goes to full strength when the name does. STUCK is red and keeps the steps that were done. The stage comes from `LoadingPlayers.Stage`: on the host from `JoinTracker`, on other modded machines from who entered during this level and `LevelGenerator.ModulesReadyPlayerList`. It shows and fades with the name itself, and fades out with the whole bar lit when the player starts playing. It uses only assemblies that the csproj already lists, because the GitHub build has no others.
 
 ### Head and tumble links
 

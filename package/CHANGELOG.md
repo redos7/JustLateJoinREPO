@@ -5,8 +5,9 @@
   the spot their game reports until it has spawned them, and a mod that corrects positions (RepoBridge) could throw it
   back and forth every second. Players without the mod see one move to the spawn point instead of the jumping
   (`Spawn.HoldSpawnPosition`).
-- The name tag of a player who is still joining shows LOADING, BUILDING or LOADED to the right of the name, and STUCK
-  on the host if their load timed out. You see it if you have the mod (`Client.LoadingStatus`).
+- The name tag of a player who is still joining shows LOADING, BUILDING or LOADED to the right of the name, over a
+  three-step bar for how far they are, and STUCK on the host if their load timed out. You see it if you have the mod
+  (`Client.LoadingStatus`).
 
 ## 1.2.2
 - Host: works with SharedUpgradesPlus 1.7 (and 1.5) as it did with 1.6: its late-join share waits until the joiner's
