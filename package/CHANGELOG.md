@@ -6,6 +6,17 @@
   `load status` line every 10 s lists who has not reached the game yet: their last step, for how long, and whether
   their game is frozen, crawling or running. Once everyone plays, or at the next level change, a `load summary` line
   gives each player's times. Both also go to the join record file (`Debug.JoinDiagnostics`).
+- Host: works with SharedUpgradesPlus 1.7 (and 1.5) as it did with 1.6: its late-join share waits until the joiner's
+  level is built, now also when that takes longer than 150 s. Without that wait, upgrades handed out during loading
+  could count twice for the joiner. If the level changes before the share is done, it is done in the next level.
+- Host: with SharedUpgradesPlus, a rejoining player's own Strength, Throw and Range upgrades are no longer added a
+  second time on top of the levels SharedUpgradesPlus sends them.
+- Host: when another mod reloads the current level (RepoBridge, SharePermissions' host hand-over), late joiners no
+  longer get leftovers of the old copy of the level. The reload is now handled like a normal level change.
+- Host: `InSceneTimeoutSeconds`, `GeneratedTimeoutSeconds` and `JoinedTimeoutSeconds` at 0 now mean "no timeout".
+  Before, 0 timed out every late joiner at once.
+- Host: turning `Debug.JoinDiagnostics` off now only silences the log lines, notices and record file. Before, it also
+  stopped the host from noticing joiners whose game froze, and `AvoidBadServers` from learning which servers are bad.
 
 ## 1.2.0
 - Host: voice chat has its own Photon server, picked when the host joins it, and some players cannot reach some of

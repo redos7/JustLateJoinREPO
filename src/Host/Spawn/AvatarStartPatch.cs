@@ -52,7 +52,7 @@ namespace LateJoin.Host.Spawn
             yield return null;
             // Audit [3]: during the host's Start, wait until the host's copy of this avatar has its flag (see
             // LoadingReleaseStep), so a joiner does not leave loading before the others. The Once keys stay unused meanwhile.
-            float until = Time.realtimeSinceStartup + Mathf.Max(0f, Cfg.GeneratedTimeout.Value);
+            float until = Time.realtimeSinceStartup + Cfg.Timeout(Cfg.GeneratedTimeout);
             while (true)
             {
                 bool wait;

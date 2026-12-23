@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using LateJoin.Core;
@@ -11,19 +12,25 @@ namespace LateJoin.Host.Steps
 {
     // Audit 3: SharedUpgradesPlus starts its late-join share (NetworkCallbackService.LateSyncPlayer) from the host's
     // PlayerTumble.SetupDone of the joiner, which is about InScene. Its TesterUpgradeCommandRPC raises the joiner's
-    // dictionary AND its live stamina/sprint/grab values (PunManager *RightAway), and the joiner's PlayerController and
-    // PhysGrabber.LateStart then ADD the dictionary again at Generated: the share counts twice for that level (on the
-    // host's copy of the joiner's grabber too). Hold SUP's whole per-joiner sync (level push, the host's own increment,
+    // dictionary AND its live stamina/sprint/grab values (PunManager *RightAway), and the joiner's PlayerController.LateStart
+    // (at Generated) and PhysGrabber.LateStart (once its stats arrived) then ADD the dictionary again: the share counts twice
+    // for that level (on the host's copy of the joiner's grabber too). Hold SUP's whole per-joiner sync (level push, the host's own increment,
     // the deltas) until the joiner's LateStarts have read the pre-share levels StatsStep sent; each delta then lands once.
-    // Players without a JoinTracker entry (normal joins) are not held. No new RPCs.
+    // Players without a JoinTracker entry (normal joins) are not held. The only RPCs of our own are a rejoiner's withheld
+    // grab levels (item 15), which must reach the joiner before SUP's push does (GrabUpgrades.SettleBeforePush).
     [LatePatch]
     [HarmonyPatch]
     internal static class SharedUpgradesLateSyncDefer
     {
+        // Only for a player without an entry (a re-queued share). A tracked joiner is held for as long as it is still building:
+        // JoinTracker's timeouts decide how long that may take, and a share given up on mid-build would count twice anyway.
         private const float MaxWait = 150f;
         // Taken after the wait, not tied to the entry: the joiner reads at its Generated + 0.2 s, and the entry is
         // removed at Joined, which can follow Generated at once.
         private const float Margin = 1.5f;
+        // The margin is host time: a joiner whose game still crawls may not have read by then. Its own loading-done message
+        // (a 4 s animation later) or Joined (it is playing) shows that it has. A level without the animation has only Joined.
+        private const float ReadProofWait = 15f;
         // A share re-queued over a level change runs for a player without an entry: wait for the host's level, then
         // this long for the joiner's own Generated + 0.2 s read.
         private const float RequeuedMargin = 3f;
@@ -33,45 +40,73 @@ namespace LateJoin.Host.Steps
 
         private static Type ServiceType => AccessTools.TypeByName("SharedUpgradesPlus.Services.NetworkCallbackService");
 
+        private static bool _warnedNoTarget;
+
+        // By name and the two leading parameters only; what follows them changes between SUP versions: 1.5 (snapshot),
+        // 1.6 (snapshot, bool exact), 1.7 (bool exact; it takes its snapshot itself, after its own wait).
         private static MethodBase Target()
         {
             var t = ServiceType;
-            return t == null ? null : AccessTools.Method(t, "LateSyncPlayer",
-                new[] { typeof(PlayerAvatar), typeof(string), typeof(Dictionary<string, int>), typeof(bool) });
+            return t == null ? null : AccessTools.GetDeclaredMethods(t).FirstOrDefault(m =>
+            {
+                if (m.Name != "LateSyncPlayer" || m.ReturnType != typeof(IEnumerator)) return false;
+                var p = m.GetParameters();
+                return p.Length >= 2 && p[0].ParameterType == typeof(PlayerAvatar) && p[1].ParameterType == typeof(string);
+            });
         }
 
         // Not keyed on LateJoinSync: SUP only starts LateSyncPlayer when that is on, and it can change at runtime.
-        private static bool Prepare() => Compat.SharedUpgradesPlus && Target() != null;
+        private static bool Prepare()
+        {
+            if (!Compat.SharedUpgradesPlus) return false;
+            if (Target() != null) return true;
+            if (!_warnedNoTarget) Log.Warn("this SharedUpgradesPlus version starts its late-join share in a way this mod does not know; a late joiner's shared upgrades may count twice in the level they join");
+            _warnedNoTarget = true;
+            return false;
+        }
 
         private static MethodBase TargetMethod() => Target();
 
         [HarmonyPostfix]
-        private static void Postfix(PlayerAvatar avatar, string steamID, Dictionary<string, int> teamSnapshot, ref IEnumerator __result)
+        private static void Postfix(object[] __args, ref IEnumerator __result)
         {
             try
             {
+                var avatar = __args[0] as PlayerAvatar;
                 if (__result == null || avatar == null || !Net.IsHost) return;
                 var owner = avatar.photonView != null ? avatar.photonView.Owner : null;
                 if (owner == null || owner.IsLocal) return;
                 bool requeued = Requeued.Remove(owner.ActorNumber);
-                bool tracked = JoinTracker.Get(owner) != null;
-                if (!tracked && !requeued) return;
-                __result = Defer(__result, avatar, owner, tracked, steamID, teamSnapshot);
+                var entry = JoinTracker.Get(owner);
+                if (entry == null && !requeued) return;
+                var teamSnapshot = __args.OfType<Dictionary<string, int>>().FirstOrDefault(); // null from SUP 1.7 on
+                __result = Defer(__result, avatar, owner, entry, __args[1] as string, teamSnapshot);
             }
             catch (Exception e) { Log.Warn("SharedUpgradesPlus late sync hold: " + e.Message); }
         }
 
-        private static IEnumerator Defer(IEnumerator original, PlayerAvatar avatar, Player owner, bool tracked, string steamID, Dictionary<string, int> teamSnapshot)
+        // entry: the joiner's entry when the share started (null for a re-queued share). Kept, because it is removed at Joined.
+        private static IEnumerator Defer(IEnumerator original, PlayerAvatar avatar, Player owner, JoinEntry entry, string steamID, Dictionary<string, int> teamSnapshot)
         {
             float start = Time.realtimeSinceStartup;
             Log.Info($"holding the SharedUpgradesPlus late-join share for {owner.NickName} until its level is built");
-            while (Alive(avatar) && Net.IsHost && Time.realtimeSinceStartup - start < MaxWait && !Ready(owner))
+            while (Alive(avatar) && Net.IsHost && Net.InRoom(owner) && !Ready(owner)
+                   && (JoinTracker.Get(owner) != null || Time.realtimeSinceStartup - start < MaxWait))
                 yield return new WaitForSecondsRealtime(0.25f);
 
             // Review: a level change during the hold re-queues at once (the joiner's next SetupDone must find it), and is
             // checked again after the margin.
             for (int pass = 0; pass < 2; pass++)
             {
+                if (pass == 1 && entry != null)
+                {
+                    float proofBy = Time.realtimeSinceStartup + ReadProofWait;
+                    while (Alive(avatar) && Net.IsHost && Net.InRoom(owner) && entry.OwnLoadDoneAt < 0f
+                           && JoinTracker.Get(owner) == entry && Time.realtimeSinceStartup < proofBy)
+                        yield return new WaitForSecondsRealtime(0.25f);
+                    var settle = GrabUpgrades.SettleBeforePush(entry);
+                    while (settle.MoveNext()) yield return settle.Current;
+                }
                 if (!Net.IsHost || !Net.InRoom(owner)) yield break; // SUP dropped them on leave
                 if (!Alive(avatar))
                 {
@@ -79,7 +114,7 @@ namespace LateJoin.Host.Steps
                     Requeue(owner.ActorNumber);
                     yield break;
                 }
-                if (pass == 0) yield return new WaitForSecondsRealtime(tracked ? Margin : RequeuedMargin);
+                if (pass == 0) yield return new WaitForSecondsRealtime(entry != null ? Margin : RequeuedMargin);
             }
             Log.Debug($"releasing the SharedUpgradesPlus late-join share for {owner.NickName} after {Time.realtimeSinceStartup - start:0.0}s");
 
@@ -106,6 +141,8 @@ namespace LateJoin.Host.Steps
                 if (current is IEnumerator nested && !(current is CustomYieldInstruction)) { stack.Push(nested); continue; }
                 yield return current;
             }
+            // SUP 1.7 waits another 1.5 s between its push and the share, and drops the share when the level changed meanwhile.
+            if (!Alive(avatar) && Net.IsHost && Net.InRoom(owner)) Requeue(owner.ActorNumber);
         }
 
         // Audit [5]: SUP took the team snapshot at SetupDone, and ApplyTeamSnapshot compares it with the joiner's LIVE level
@@ -150,7 +187,12 @@ namespace LateJoin.Host.Steps
                 var svc = t == null ? null : AccessTools.Property(t, "Instance")?.GetValue(null);
                 var queue = svc == null ? null : AccessTools.Field(t, "_queue")?.GetValue(svc);
                 var joined = queue == null ? null : AccessTools.Method(queue.GetType(), "Joined", new[] { typeof(int) });
-                if (joined == null) return;
+                if (joined == null)
+                {
+                    // SUP 1.5 has no queue: it keeps the player pending until the share ran and starts it again by itself.
+                    if (t != null && AccessTools.Field(t, "_pendingSync") != null) Requeued.Add(actor);
+                    return;
+                }
                 joined.Invoke(queue, new object[] { actor });
                 Requeued.Add(actor);
                 Log.Debug($"SharedUpgradesPlus late sync for actor {actor} re-queued for the next level");

@@ -491,12 +491,12 @@ namespace LateJoin.Core
 
                 float limit = e.Phase switch
                 {
-                    JoinPhase.Entered => Cfg.InSceneTimeout.Value,
+                    JoinPhase.Entered => Cfg.Timeout(Cfg.InSceneTimeout),
                     // Building the level is the long part and sends nothing until ModulesReady. Field records (Nov 2026):
                     // median 3 s, but 58, 68 and 119 s on slow machines, the last one 0.7 s short of the old 120 s limit.
-                    JoinPhase.InScene => 2f * Cfg.GeneratedTimeout.Value,
-                    JoinPhase.ModulesReady => Cfg.GeneratedTimeout.Value,
-                    _ => Cfg.JoinedTimeout.Value,
+                    JoinPhase.InScene => 2f * Cfg.Timeout(Cfg.GeneratedTimeout),
+                    JoinPhase.ModulesReady => Cfg.Timeout(Cfg.GeneratedTimeout),
+                    _ => Cfg.Timeout(Cfg.JoinedTimeout),
                 };
                 if (e.Excluded)
                 {

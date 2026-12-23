@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
@@ -184,6 +185,29 @@ namespace LateJoin.Host.Steps
             // Same arguments as the game's own tester command: (string steamID, string upgradeName, int upgradeNum).
             if (Net.Rpc(pv, "TesterUpgradeCommandRPC", e.Player, s.SteamId, Commands[index], levels))
                 Log.Info($"{e.Name}: added their {levels} {Commands[index]} upgrade level(s) after their grabber read none");
+        }
+
+        /// <summary>
+        /// SharedUpgradesPlus (1.7) is about to send the joiner every player's upgrade levels, their own included, straight
+        /// from its own code (no SyncAllDictionaries, so <see cref="SyncSent"/> never sees it). Added after that push, the
+        /// withheld levels would land on a dictionary that already holds them. So they go out first, once the joiner's grabber
+        /// has read; the push then only writes the same values again, and the later step finds nothing to add.
+        /// The read follows E1's final chunk, not Generated. Without that chunk the push itself ends the grabber's wait, so it
+        /// reads the real levels: they count as carried.
+        /// </summary>
+        internal static IEnumerator SettleBeforePush(JoinEntry e)
+        {
+            while (AnyWithheld(e) && e.GeneratedAt >= 0f && Time.realtimeSinceStartup < AddAt(e)) yield return null;
+            if (!AnyWithheld(e)) yield break;
+            var s = Get(e, create: false);
+            if (e.GeneratedAt >= 0f || s.FinalSentAt >= 0f)
+            {
+                while (Time.realtimeSinceStartup < s.FinalSentAt + AfterRead) yield return null;
+                for (int i = 0; i < Keys.Length; i++) Add(e, i);
+                yield break;
+            }
+            foreach (var key in s.Withheld.Keys) s.Keyed.Add(key);
+            s.Withheld.Clear();
         }
     }
 

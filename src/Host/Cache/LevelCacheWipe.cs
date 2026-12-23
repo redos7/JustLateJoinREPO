@@ -44,6 +44,12 @@ namespace LateJoin.Host.Cache
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged += (a, b) => _oldSceneEndingAt = -1f;
         }
 
+        // ChangeLevel calls RestartScene itself, in the same frame. A frame number needs no reset when ChangeLevel throws.
+        private static int _changeLevelFrame = -1;
+
+        /// <summary>This frame's ChangeLevel has already done the level-change work (see LevelReload).</summary>
+        internal static bool InChangeLevel => _changeLevelFrame == UnityEngine.Time.frameCount;
+
         /// <summary>The wipe for the next level went out and the old scene is still running (its outro).</summary>
         internal static bool OldSceneEnding
         {
@@ -85,22 +91,29 @@ namespace LateJoin.Host.Cache
                 if (__instance.restarting) return;
                 if (!Net.IsHost || !GameManager.Multiplayer() || PhotonNetwork.OfflineMode) return;
 
-                var filter = new Hashtable { { KeyPersist, false } };
-                var opts = new RaiseEventOptions
-                {
-                    CachingOption = EventCaching.RemoveFromRoomCache,
-                    Receivers = ReceiverGroup.MasterClient,
-                };
-                bool sent = PhotonNetwork.NetworkingClient.OpRaiseEvent(AnyEventCode, filter, opts, SendOptions.SendReliable);
-                WipeSentThisCall = sent;
-                if (sent) _oldSceneEndingAt = UnityEngine.Time.realtimeSinceStartup;
-                if (sent) Log.Info("level change: removed the non-persistent room cache of the old level");
-                else Log.Warn("level change: room cache wipe was not sent");
+                _changeLevelFrame = UnityEngine.Time.frameCount;
+                WipeSentThisCall = Send("level change");
             }
             catch (Exception e)
             {
                 Log.Warn("level cache wipe failed: " + e.GetBaseException().Message);
             }
+        }
+
+        /// <summary>Sends the wipe and marks the old scene as ending. False (and a warning) when it could not be sent.</summary>
+        internal static bool Send(string what)
+        {
+            var filter = new Hashtable { { KeyPersist, false } };
+            var opts = new RaiseEventOptions
+            {
+                CachingOption = EventCaching.RemoveFromRoomCache,
+                Receivers = ReceiverGroup.MasterClient,
+            };
+            bool sent = PhotonNetwork.NetworkingClient.OpRaiseEvent(AnyEventCode, filter, opts, SendOptions.SendReliable);
+            if (sent) _oldSceneEndingAt = UnityEngine.Time.realtimeSinceStartup;
+            if (sent) Log.Info(what + ": removed the non-persistent room cache of the old level");
+            else Log.Warn(what + ": room cache wipe was not sent");
+            return sent;
         }
     }
 }

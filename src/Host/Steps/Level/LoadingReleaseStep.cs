@@ -36,7 +36,7 @@ namespace LateJoin.Host.Steps
             // the host's copy has it, so the joiner leaves loading with everyone else, as in vanilla. Until then the
             // owner's own RpcTarget.All send reaches the joiner live (it is in the room), and a stuck owner is covered by
             // JoinTracker.ReleaseHeldStart. One deadline for the whole step; Main sends as before.
-            float until = Time.realtimeSinceStartup + Mathf.Max(0f, Cfg.GeneratedTimeout.Value);
+            float until = Time.realtimeSinceStartup + Cfg.Timeout(Cfg.GeneratedTimeout);
             foreach (var avatar in avatars)
             {
                 while (WaitForHostFlag(avatar, e) && Time.realtimeSinceStartup < until)

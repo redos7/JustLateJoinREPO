@@ -19,6 +19,8 @@ namespace LateJoin.Core
     /// "poisoned" room: several joiners in a row leaving within seconds without a single event, which only a new room has
     /// cured so far. It never recreates the room itself; it only tells the host.
     /// The lines also go to BepInEx/JustLateJoin/joins-YYYYMMDD.log (Cfg.JoinRecordFile), which a game restart does not wipe.
+    /// Cfg.JoinDiagnostics only switches that output (<see cref="On"/>): the records, the send rates behind
+    /// <see cref="Stalled"/> (join gate, blocker kick) and <see cref="ServerHistory"/> (AvoidBadServers) are always kept.
     /// </summary>
     internal static class JoinDiagnostics
     {
@@ -93,6 +95,7 @@ namespace LateJoin.Core
         private static float _roomRate = -1f;
         private static string _fileChecked;
 
+        /// <summary>The join record lines, notices and record file. Never gate the data or a decision on this.</summary>
         private static bool On => Cfg.JoinDiagnostics != null && Cfg.JoinDiagnostics.Value;
 
         /// <summary>From the late pass: PhotonNetwork is safe to touch from here on.</summary>
@@ -153,16 +156,16 @@ namespace LateJoin.Core
             Records.Clear();
             PersistentByCode.Clear();
             _cacheLevel = _cachePersistent = _cacheUnkeyed = _cacheGlobal = _cacheRemoves = 0;
-            if (_roomDrops > 0) Log.Info($"join record room summary: {_roomEnters} enters, {_roomDrops} lost the connection while joining");
+            if (On && _roomDrops > 0) Log.Info($"join record room summary: {_roomEnters} enters, {_roomDrops} lost the connection while joining");
             ServerHistory.Flush();
             _streak = 0;
             Outcomes.Clear();
             _roomDrops = _roomEnters = _dropsAtNotice = 0;
             _pendingNotice = null;
             _roomSince = PhotonNetwork.InRoom ? Time.realtimeSinceStartup : -1f;
-            if (PhotonNetwork.InRoom && On)
+            if (PhotonNetwork.InRoom)
             {
-                Note("room server: " + ServerInfo());
+                if (On) Note("room server: " + ServerInfo());
                 ServerHistory.EnterRoom();
             }
         }
@@ -277,7 +280,7 @@ namespace LateJoin.Core
                     _key = Key();
                     if (_key == null || !PhotonNetwork.IsMasterClient || Cfg.JoinRecordFile == null || !Cfg.JoinRecordFile.Value) { _key = null; return; }
                     Load();
-                    if (!_stats.TryGetValue(_key, out var s) || s.Drops < MinDrops || s.Drops < MinRate * s.Enters) return;
+                    if (!_stats.TryGetValue(_key, out var s) || s.Drops < MinDrops || s.Drops < MinRate * s.Enters || !On) return;
                     Log.Warn($"this lobby is on Photon server {_key}.x, where {s.Drops} of {s.Enters} joining players lost their connection in your earlier lobbies. "
                              + "Recreating the lobby usually gets another server.");
                     if (Cfg.DropStreakNotice.Value)
@@ -335,7 +338,7 @@ namespace LateJoin.Core
         {
             try
             {
-                if (!On || !Net.IsHost || p == null || p.IsLocal) return;
+                if (!Net.IsHost || p == null || p.IsLocal) return;
                 _roomEnters++;
                 ServerHistory.Enter();
                 if (_roomSince < 0f) _roomSince = Time.realtimeSinceStartup;
@@ -351,6 +354,7 @@ namespace LateJoin.Core
                     CountAtEntry = room != null ? room.PlayerCount : 0,
                 };
                 Records[r.Actor] = r;
+                if (!On) return;
                 string line = $"enter: {r.Name} ({r.Actor}, {r.UserId}) in the {r.Scene}, room {r.CountAtEntry}/{room?.MaxPlayers}, "
                               + $"room age {RoomAgeMinutes():0}min, gate {Host.Gate.GateController.Describe()}, cache {Tally()}, properties {PropertiesSize()}";
                 Log.Info("join record " + line);
@@ -366,12 +370,15 @@ namespace LateJoin.Core
                 r.SpawnedAt = Time.realtimeSinceStartup - r.EnteredAt;
         }
 
-        /// <summary>A one-off line for the join record file (and the log), e.g. a spawn event while someone joins.</summary>
+        /// <summary>
+        /// A one-off line for the join record file (and the log), e.g. a spawn event while someone joins. The log line is
+        /// always written; Cfg.JoinDiagnostics only switches its copy in the file.
+        /// </summary>
         internal static void Note(string line)
         {
             if (string.IsNullOrEmpty(line)) return;
             Log.Info(line);
-            if (Cfg.JoinDiagnostics != null && Cfg.JoinDiagnostics.Value) WriteFile("note: " + line);
+            WriteFile("note: " + line);
         }
 
         internal static void NoteKick(Player p, string why)
@@ -437,7 +444,6 @@ namespace LateJoin.Core
 
         internal static void Tick()
         {
-            if (!On) return;
             try
             {
                 float now = Time.realtimeSinceStartup;
@@ -454,7 +460,7 @@ namespace LateJoin.Core
                     if (!r.WarnedSilent && r.Events == 0 && age > SilentWarnSeconds)
                     {
                         r.WarnedSilent = true;
-                        Log.Warn($"{r.Name} ({r.Actor}) has sent nothing {age:0.0}s after entering the room (normal joins report within a second); "
+                        if (On) Log.Warn($"{r.Name} ({r.Actor}) has sent nothing {age:0.0}s after entering the room (normal joins report within a second); "
                                  + $"host in the {Scene()}, room {PhotonNetwork.CurrentRoom?.PlayerCount}, cache {Tally()}");
                     }
                     if (!r.Survived && age > QuickLeaveSeconds)
@@ -464,6 +470,7 @@ namespace LateJoin.Core
                         Outcome(null);
                     }
                 }
+                if (!On) return;
                 ShowPendingNotice(now);
                 SampleRoomRate(now);
                 LoadingStatus(now);
@@ -485,12 +492,12 @@ namespace LateJoin.Core
 
         /// <summary>
         /// For the join gate: a joiner whose scene is up but whose game is frozen (nothing for SilentSeconds) or crawling
-        /// (under CrawlRate events a second over the last RateWindow). False when diagnostics are off or nothing is known yet.
+        /// (under CrawlRate events a second over the last RateWindow). False when nothing is known yet.
         /// </summary>
         internal static bool Stalled(int actor, out string why)
         {
             why = null;
-            if (!On || !Records.TryGetValue(actor, out var r) || r.Lobby || r.SpawnedAt < 0f) return false;
+            if (!Records.TryGetValue(actor, out var r) || r.Lobby || r.SpawnedAt < 0f) return false;
             float age = Time.realtimeSinceStartup - r.EnteredAt;
             if (age < StalledAfter) return false;
             float silent = r.Events == 0 ? age : age - r.LastAt;
@@ -607,11 +614,14 @@ namespace LateJoin.Core
         {
             try
             {
-                if (!On || !Net.IsHost || p == null || !Records.TryGetValue(p.ActorNumber, out var r)) return false;
+                if (!Net.IsHost || p == null || !Records.TryGetValue(p.ActorNumber, out var r)) return false;
                 Records.Remove(p.ActorNumber);
                 float inRoom = Time.realtimeSinceStartup - r.EnteredAt;
                 float silent = r.Events == 0 ? inRoom : inRoom - r.LastAt;
                 bool lost = r.Kick == null && silent >= SilentSeconds;
+                CountStreak(r, inRoom);
+                CountDrop(r, lost, inRoom);
+                if (!On) return false;
                 var room = PhotonNetwork.CurrentRoom;
                 var sb = new StringBuilder();
                 sb.Append($"leave: {r.Name} ({r.Actor}, {r.UserId}) after {inRoom:0.0}s");
@@ -629,8 +639,6 @@ namespace LateJoin.Core
                 if (r.Events == 0 && inRoom < QuickLeaveSeconds) Log.Warn("join record " + line);
                 else Log.Info("join record " + line);
                 WriteFile(line);
-                CountStreak(r, inRoom);
-                CountDrop(r, lost, inRoom);
                 return e != null;
             }
             catch (Exception ex)
@@ -647,7 +655,7 @@ namespace LateJoin.Core
             // A kick is ours, not the room's.
             if (r.Events != 0 || inRoom >= QuickLeaveSeconds || r.Kick != null) { _streak = 0; return; }
             _streak++;
-            if (_streak < StreakForNotice || _streak % StreakForNotice != 0) return;
+            if (!On || _streak < StreakForNotice || _streak % StreakForNotice != 0) return;
             Log.Warn($"{_streak} joiners in a row left within {QuickLeaveSeconds:0}s without sending anything (room age {RoomAgeMinutes():0}min, cache {Tally()}). "
                      + "This room may be broken for new joiners; recreating the lobby (back to the main menu, host again) has fixed it so far.");
             if (Cfg.DropStreakNotice.Value)
@@ -669,6 +677,7 @@ namespace LateJoin.Core
             _roomDrops++;
             if (r.Events == 0) ServerHistory.Drop(); // the join itself never got through: the server-route signature
             Outcome(r.UserId ?? r.Name ?? "?");
+            if (!On) return;
             int drops = Outcomes.Count(x => x != null);
             int users = Outcomes.Where(x => x != null).Distinct().Count();
             if (drops < DropsForNotice || users < 2 || _roomDrops - _dropsAtNotice < DropsForNotice) return;
@@ -806,7 +815,7 @@ namespace LateJoin.Core
 
         internal static void WriteFile(string line)
         {
-            if (Cfg.JoinRecordFile == null || !Cfg.JoinRecordFile.Value) return;
+            if (!On || Cfg.JoinRecordFile == null || !Cfg.JoinRecordFile.Value) return;
             try
             {
                 string dir = Path.Combine(BepInEx.Paths.BepInExRootPath, "JustLateJoin");

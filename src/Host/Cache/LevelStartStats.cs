@@ -34,14 +34,20 @@ namespace LateJoin.Host.Cache
         {
             bool wiped = LevelCacheWipe.WipeSentThisCall;
             LevelCacheWipe.WipeSentThisCall = false;
+            if (wiped) Send(__instance);
+        }
+
+        /// <summary>Caches the stats for the level that is about to load. Only after a wipe (ChangeLevel, or LevelReload).</summary>
+        internal static void Send(RunManager rm)
+        {
             try
             {
                 // Not `restarting`: RestartScene has set it by now (acs/RunManager.cs:416).
-                if (!wiped || __instance == null || Cfg.StatsCache == null || !Cfg.StatsCache.Value) return;
-                if (!Net.IsHost || !GameManager.Multiplayer() || PhotonNetwork.OfflineMode || __instance.gameOver) return;
-                var lvl = __instance.levelCurrent;
-                if (lvl == null || lvl == __instance.levelMainMenu || lvl == __instance.levelLobbyMenu || lvl == __instance.levelTutorial
-                    || lvl == __instance.levelRecording || lvl == __instance.levelSplashScreen || SemiFunc.IsLevelArena(lvl)) return;
+                if (rm == null || Cfg.StatsCache == null || !Cfg.StatsCache.Value) return;
+                if (!Net.IsHost || !GameManager.Multiplayer() || PhotonNetwork.OfflineMode || rm.gameOver) return;
+                var lvl = rm.levelCurrent;
+                if (lvl == null || lvl == rm.levelMainMenu || lvl == rm.levelLobbyMenu || lvl == rm.levelTutorial
+                    || lvl == rm.levelRecording || lvl == rm.levelSplashScreen || SemiFunc.IsLevelArena(lvl)) return;
 
                 var pm = PunManager.instance;
                 var sm = StatsManager.instance;

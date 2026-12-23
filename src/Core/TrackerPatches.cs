@@ -93,8 +93,6 @@ namespace LateJoin.Core
     [HarmonyPatch(typeof(LoadBalancingClient), nameof(LoadBalancingClient.OpRaiseEvent))]
     internal static class TallyRoomCache
     {
-        private static bool Prepare() => Cfg.JoinDiagnostics == null || Cfg.JoinDiagnostics.Value;
-
         [HarmonyPostfix]
         [HarmonyWrapSafe]
         private static void Postfix(byte eventCode, object customEventContent, RaiseEventOptions raiseEventOptions, bool __result)

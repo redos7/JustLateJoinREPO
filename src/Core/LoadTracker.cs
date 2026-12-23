@@ -74,7 +74,7 @@ namespace LateJoin.Core
         {
             try
             {
-                if (!On) return;
+                if (!On) { _cur = null; return; }
                 if (_cur != null) Summarize(_cur, "next level change");
                 float now = Time.realtimeSinceStartup;
                 _cur = new Cycle { Serial = ++_serial, StartedAt = now };
@@ -94,7 +94,7 @@ namespace LateJoin.Core
         {
             try
             {
-                if (!On) return;
+                if (!On) { _cur = null; return; }
                 var rm = RunManager.instance;
                 // Menu scenes have no "playing" step: nothing to follow there.
                 if (SemiFunc.MenuLevel()) { _cur = null; return; }
@@ -108,7 +108,8 @@ namespace LateJoin.Core
         {
             try
             {
-                if (!On || _cur == null || p == null || p.IsLocal) return;
+                if (!On) { _cur = null; return; }
+                if (_cur == null || p == null || p.IsLocal) return;
                 _cur.Players[p.ActorNumber] = new PlayerLoad { Actor = p.ActorNumber, Name = p.NickName, From = Time.realtimeSinceStartup, Entered = true };
             }
             catch { }
@@ -118,6 +119,7 @@ namespace LateJoin.Core
         {
             try
             {
+                if (!On) { _cur = null; return; }
                 if (_cur == null || p == null || !_cur.Players.TryGetValue(p.ActorNumber, out var pl)) return;
                 if (!pl.Playing)
                 {
@@ -139,7 +141,8 @@ namespace LateJoin.Core
         {
             try
             {
-                if (!On || _cur == null || sender == null || sender.IsLocal) return;
+                if (!On) { _cur = null; return; } // a step missed while off is never sent again
+                if (_cur == null || sender == null || sender.IsLocal) return;
                 if (!_cur.Players.TryGetValue(sender.ActorNumber, out var pl))
                 {
                     // In the room but not seen at the level change (entered while the host was in the lobby menu, etc.).

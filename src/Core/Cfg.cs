@@ -83,6 +83,9 @@ namespace LateJoin.Core
         /// </summary>
         internal static float BlockingGrace => Mathf.Clamp(BlockingGraceSeconds.Value, 0f, 12f);
 
+        /// <summary>A joiner phase timeout in seconds as used: 0 or less = never.</summary>
+        internal static float Timeout(ConfigEntry<float> seconds) => seconds.Value > 0f ? seconds.Value : float.PositiveInfinity;
+
         internal static void Bind(ConfigFile c)
         {
             Enabled = c.Bind("General", "Enabled", true,
@@ -126,11 +129,11 @@ namespace LateJoin.Core
             RpcsPerFrame = c.Bind("Advanced", "RpcsPerFrame", 8,
                 "Host: catch-up messages sent to a joiner per frame. Lower it if the host hitches when someone joins.");
             InSceneTimeout = c.Bind("Advanced", "InSceneTimeoutSeconds", 120f,
-                "Host: seconds a joiner may take to load the scene before the timeout action.");
+                "Host: seconds a joiner may take to load the scene before the timeout action. 0 = no timeout.");
             GeneratedTimeout = c.Bind("Advanced", "GeneratedTimeoutSeconds", 120f,
-                "Host: seconds a joiner may take to build the level after loading the scene. The building phase itself gets twice this (it has no progress signal; slow machines need up to 2 minutes).");
+                "Host: seconds a joiner may take to build the level after loading the scene. The building phase itself gets twice this (it has no progress signal; slow machines need up to 2 minutes). 0 = no timeout.");
             JoinedTimeout = c.Bind("Advanced", "JoinedTimeoutSeconds", 60f,
-                "Host: seconds a joiner may take to finish joining after the level is built.");
+                "Host: seconds a joiner may take to finish joining after the level is built. 0 = no timeout.");
             OnTimeout = c.Bind("Advanced", "TimeoutAction", TimeoutAction.Exclude,
                 "Host: Exclude = stop waiting for a stuck joiner. Kick = also kick them.");
 
@@ -188,7 +191,7 @@ namespace LateJoin.Core
             Verbose = c.Bind("Debug", "VerboseLogging", false,
                 "Log every catch-up step.");
             JoinDiagnostics = c.Bind("Debug", "JoinDiagnostics", true,
-                "Host: count what each joiner sends and log one summary line when they leave (time in room, messages received, phases, room state). Restart required for the room-cache tally.");
+                "Host: log what each joiner does: a line when they enter and leave (time in room, messages received, phases, room state), how far they are while they load, and warnings about a broken room. Off = no such lines, notices or join record file; stuck joiners are still noticed and AvoidBadServers still keeps its record.");
             JoinRecordFile = c.Bind("Debug", "JoinRecordFile", true,
                 "Host: also append the join and leave lines to BepInEx/JustLateJoin/joins-YYYYMMDD.log (kept 7 days), so a game restart does not lose them. Needs JoinDiagnostics.");
             DropStreakNotice = c.Bind("Debug", "DropStreakNotice", true,
