@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3
 - A player who is still loading now stays at their spawn point. Before, their avatar jumped between the spawn point and
   the spot their game reports until it has spawned them, and a mod that corrects positions (RepoBridge) could throw it
   back and forth every second. Players without the mod see one move to the spawn point instead of the jumping
