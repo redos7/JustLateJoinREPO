@@ -1,11 +1,6 @@
 # Changelog
 
-## Unreleased
-- Host log: every player is now followed through every load, not only late joiners. That covers each level change
-  and anyone entering mid-level, through Reload, scene up, level built, spawned and playing. 20 s into a load, a
-  `load status` line every 10 s lists who has not reached the game yet: their last step, for how long, and whether
-  their game is frozen, crawling or running. Once everyone plays, or at the next level change, a `load summary` line
-  gives each player's times. Both also go to the join record file (`Debug.JoinDiagnostics`).
+## 1.2.2
 - Host: works with SharedUpgradesPlus 1.7 (and 1.5) as it did with 1.6: its late-join share waits until the joiner's
   level is built, now also when that takes longer than 150 s. Without that wait, upgrades handed out during loading
   could count twice for the joiner. If the level changes before the share is done, it is done in the next level.
@@ -17,6 +12,13 @@
   Before, 0 timed out every late joiner at once.
 - Host: turning `Debug.JoinDiagnostics` off now only silences the log lines, notices and record file. Before, it also
   stopped the host from noticing joiners whose game froze, and `AvoidBadServers` from learning which servers are bad.
+
+## 1.2.1
+- Host log: every player is now followed through every load, not only late joiners. That covers each level change
+  and anyone entering mid-level, through Reload, scene up, level built, spawned and playing. 20 s into a load, a
+  `load status` line every 10 s lists who has not reached the game yet: their last step, for how long, and whether
+  their game is frozen, crawling or running. Once everyone plays, or at the next level change, a `load summary` line
+  gives each player's times. Both also go to the join record file (`Debug.JoinDiagnostics`).
 
 ## 1.2.0
 - Host: voice chat has its own Photon server, picked when the host joins it, and some players cannot reach some of
