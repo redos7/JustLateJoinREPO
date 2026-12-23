@@ -45,6 +45,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 
 **Spawn** (host)
 - `SpawnLocation`: `Truck` (the default) or `NearHost`.
+- `HoldSpawnPosition`: keep the avatar of a player who is still loading at their spawn point instead of letting it jump back and forth. Also works on a machine that is not the host.
 
 **Advanced** (host)
 - `RpcsPerFrame`: how many catch-up messages are sent per frame. Lower it if the host hitches when someone joins.
@@ -78,6 +79,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 
 **Client**
 - `Fixes`: fixes that help when this machine joins someone else's game late. These include the loading screen, grab strength, the hotbar, name tags, the results screen, and retrying a join that hit a briefly closed game.
+- `LoadingStatus`: show LOADING, BUILDING or LOADED to the right of the name tag of a player who is still joining (STUCK, host only: their load timed out). Only people with the mod see it.
 
 **Debug**
 - `VerboseLogging`: log every catch-up message.

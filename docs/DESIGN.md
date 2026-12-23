@@ -49,6 +49,18 @@ Every join, including in the lobby menu, gets a record: events received from the
 
 Spawn diagnostics (`PlayerSpawnGate.cs`, `JoinDiagnostics.Note`): one line per `PlayerSpawn()` run while someone joins, when it kept anyone in place, or when it is not the level's first run (who was spawned, how many were kept in place, caller), a line for any `PlayerAvatar.Spawn` of an already-spawned player outside `PlayerSpawn()` (with the caller), and `SpawnRpcWatch` for any `SpawnRPC` that moves an already-spawned avatar more than 3 m (host: every avatar; client: only its own). Logging only.
 
+### A loading player's position (`SpawnHold`, `Spawn.HoldSpawnPosition`)
+
+The host spawns a late avatar as soon as it appears. The joiner runs that `SpawnRPC` only after its room cache, up to several seconds later, and until then streams the spot its player object has before any spawn, (0, 0, 2). Every screen therefore drew the avatar at the spawn point, then at that spot, then at the spawn point again; RepoBridge's `SpawnBoundary` re-spawned it every 0.75 s on top of that.
+
+- Machines with the mod (`SpawnHoldStream`): until the stream first reports the spawn point (within 1.5 m), its positions are ignored and the avatar stays at `spawnPosition`. The hold also ends as soon as the player plays, moves, tumbles or dies. Only avatars in `LoadingPlayers.IsLoading` are held.
+- Clients without the mod draw the stream as it is. The host sends them the first `SpawnRPC` only when the hold ends (`SendFirstSpawn`); the joiner and modded players get it at once. They see one move.
+- A `PlayerAvatar.Spawn` that puts a loading player within 1 m of where they already are is dropped (`IsNoOpRespawn`, in `SpawnGate`). A re-spawn to any other place works, and the avatar is then held there.
+
+### Loading status by the name (`LoadingStatusTag`, `Client.LoadingStatus`)
+
+A separate label to the right of `WorldSpaceUIPlayerName`'s text, drawn on this machine only. The stage comes from `LoadingPlayers.Stage`: on the host from `JoinTracker`, on other modded machines from who entered during this level and `LevelGenerator.ModulesReadyPlayerList`. It shows and fades with the name itself.
+
 ### Head and tumble links
 
 Since the 2026-11-05 game build, `PlayerDeathHead`/`PlayerTumble.SetupRPC` take the avatar's view id (int), not its steamID. `PlayerLinks` records the view id the host sent at `SetupDone` and `HeadLinked`/`TumbleLinked` compare against it. The SetupRPC steamID wait (`SetupSteamIdWait.cs`) and the head-link repair (`TryRepairHead`) are gone: the link no longer depends on the id.
@@ -195,4 +207,4 @@ The plan is `docs/vanilla-sync-research.md`. It gives a joiner without the mod w
 | `src/Host/Spawn/` | Avatar spawn and registration (P1–P4, P13, W10, X16) |
 | `src/Host/Steps/` | Catch-up steps |
 | `src/Client/` | Optional joiner-side fixes |
-| `src/Shared/` | Local fixes for any machine running the mod, host or not (`SpeechSynthGuard`) |
+| `src/Shared/` | Local fixes for any machine running the mod, host or not (`SpeechSynthGuard`, `SpawnHold`, `LoadingStatusTag`) |

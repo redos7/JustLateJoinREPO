@@ -36,6 +36,7 @@ namespace LateJoin.Core
 
         internal static ConfigEntry<SpawnLocation> Spawn;
         internal static ConfigEntry<bool> RejoinKeepsDeath;
+        internal static ConfigEntry<bool> HoldSpawnPosition;
 
         internal static ConfigEntry<int> RpcsPerFrame;
         internal static ConfigEntry<float> InSceneTimeout;
@@ -71,6 +72,7 @@ namespace LateJoin.Core
         internal static ConfigEntry<bool> SpeechSynthGuard;
 
         internal static ConfigEntry<bool> ClientFixes;
+        internal static ConfigEntry<bool> LoadingStatus;
         internal static ConfigEntry<bool> Verbose;
         internal static ConfigEntry<bool> IgnorePendingInArenaAndTruck;
         internal static ConfigEntry<bool> JoinDiagnostics;
@@ -125,6 +127,8 @@ namespace LateJoin.Core
                 "Host: where a late joiner appears. Truck = the level's normal spawn points. NearHost = next to the host.");
             RejoinKeepsDeath = c.Bind("Spawn", "RejoinKeepsDeath", true,
                 "Host: a player who died in this level and rejoins it stays dead (spectating), as if they had never left. Off = they come back alive.");
+            HoldSpawnPosition = c.Bind("Spawn", "HoldSpawnPosition", true,
+                "Keep the avatar of a player who is still loading at their spawn point, instead of letting it jump between there and the spot their game reports before it has spawned them.");
 
             RpcsPerFrame = c.Bind("Advanced", "RpcsPerFrame", 8,
                 "Host: catch-up messages sent to a joiner per frame. Lower it if the host hitches when someone joins.");
@@ -182,6 +186,8 @@ namespace LateJoin.Core
 
             ClientFixes = c.Bind("Client", "Fixes", true,
                 "Fixes that help this machine when it joins someone else's game late (the host does not need them, but they make joining smoother). Restart required.");
+            LoadingStatus = c.Bind("Client", "LoadingStatus", true,
+                "This machine: show LOADING, BUILDING or LOADED to the right of the name tag of a player who is still joining. STUCK (host only) = their load timed out.");
             IgnorePendingInArenaAndTruck = c.Bind("Advanced", "IgnorePendingInArenaAndTruck", true,
                 "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out.");
             QuietLateRpcs = c.Bind("Debug", "QuietLateRpcs", true,

@@ -5,6 +5,7 @@ using System.Linq;
 using HarmonyLib;
 using Photon.Pun;
 using LateJoin.Core;
+using LateJoin.Shared;
 using UnityEngine;
 
 namespace LateJoin.Host.Spawn
@@ -116,6 +117,11 @@ namespace LateJoin.Host.Spawn
                     // exactly what a party-wide "teleport" looks like: name the caller.
                     if (__instance.spawned)
                     {
+                        if (SpawnHold.IsNoOpRespawn(__instance, position))
+                        {
+                            Log.Debug($"spawn gate: ignored a re-spawn of {__instance.playerName} to where they already are (still loading)");
+                            return false;
+                        }
                         SpawnState.GateNoted = __instance;
                         JoinDiagnostics.Note($"spawn gate: {__instance.playerName} re-spawned outside PlayerSpawn (from {SpawnState.Caller(6)}){(JoinTracker.AnyPending ? " while a player is joining" : "")}");
                     }
@@ -144,6 +150,7 @@ namespace LateJoin.Host.Spawn
                         Log.Info($"no safe spot next to the host for {__instance.photonView.Owner?.NickName}; using the level spawn point");
                     }
                 }
+                if (SpawnHold.SendFirstSpawn(__instance, position, rotation, _debug)) return false;
             }
             catch (Exception e)
             {

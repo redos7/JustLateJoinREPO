@@ -829,6 +829,7 @@ namespace LateJoin.Core
             _lateArrivals.Clear();
             _menuArrivals.Clear();
             _modulesReadyAt.Clear();
+            Shared.LoadingPlayers.Clear();
             _levelStartAt = Time.realtimeSinceStartup;
             foreach (var e in _entries.Values)
             {
@@ -865,10 +866,15 @@ namespace LateJoin.Core
 
         public void OnPlayerEnteredRoom(Player newPlayer)
         {
-            if (!Net.IsHost || newPlayer == null || newPlayer.IsLocal) return;
+            if (newPlayer == null || newPlayer.IsLocal) return;
             var rm = RunManager.instance;
             // levelCurrent reads "lobby menu" during the game-over transition too; a join landing there is still late.
             bool menu = SemiFunc.MenuLevel() && !(rm != null && rm.restarting);
+            if (!Net.IsHost)
+            {
+                if (!menu) Shared.LoadingPlayers.OnEntered(newPlayer);
+                return;
+            }
             LoadTracker.OnPlayerEntered(newPlayer);
             JoinDiagnostics.OnPlayerEntered(newPlayer, menu); // audit [0]/[10]: every join, the lobby menu included
             Host.Gate.VoiceServerWatch.OnPlayerEntered(newPlayer);
@@ -896,6 +902,7 @@ namespace LateJoin.Core
             LoadTracker.OnPlayerLeft(otherPlayer);
             bool logged = JoinDiagnostics.OnPlayerLeft(otherPlayer, e);
             Host.Gate.VoiceServerWatch.OnPlayerLeft(otherPlayer);
+            Shared.LoadingPlayers.OnLeft(otherPlayer);
             if (e != null) Drop(e, "left the room", quiet: logged);
             if (otherPlayer != null)
             {
@@ -919,6 +926,7 @@ namespace LateJoin.Core
             _modulesReadyAt.Clear();
             ModChannel.ModdedActors.Clear();
             LoadTracker.OnRoomChanged();
+            Shared.LoadingPlayers.Clear();
             JoinDiagnostics.OnRoomChanged();
             Host.Gate.VoiceServerWatch.OnRoomChanged();
         }
@@ -936,6 +944,7 @@ namespace LateJoin.Core
             _modulesReadyAt.Clear();
             ModChannel.ModdedActors.Clear();
             LoadTracker.OnRoomChanged();
+            Shared.LoadingPlayers.Clear();
             JoinDiagnostics.OnRoomChanged();
             Host.Gate.VoiceServerWatch.OnRoomChanged();
         }
