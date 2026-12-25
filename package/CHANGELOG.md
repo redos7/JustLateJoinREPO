@@ -8,6 +8,8 @@
 - The name tag of a player who is still joining shows LOADING, BUILDING or LOADED to the right of the name, over a
   three-step bar for how far they are, and STUCK on the host if their load timed out. You see it if you have the mod
   (`Client.LoadingStatus`).
+- Once that player is in, the same tag shows whether their voice chat works: VOICE CONNECTED for a few seconds, or
+  JOINING VOICE and, after 15 s, NO VOICE until they are connected.
 
 ## 1.2.2
 - Host: works with SharedUpgradesPlus 1.7 (and 1.5) as it did with 1.6: its late-join share waits until the joiner's

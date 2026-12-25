@@ -56,6 +56,22 @@ namespace LateJoin.Host.Gate
                 ? PhotonNetwork.CurrentRoom.Name + PunVoiceClient.VoiceRoomNameSuffix
                 : null;
 
+        /// <summary>Our voice client while it is in the current room's voice room, else null.</summary>
+        private static LoadBalancingClient JoinedClient()
+        {
+            var c = VoiceClient();
+            string expected = ExpectedRoom();
+            return c != null && expected != null && c.InRoom && c.CurrentRoom != null && c.CurrentRoom.Name == expected ? c : null;
+        }
+
+        /// <summary>Is this player's voice client in the voice room? Works on every machine, not only the host. Null while
+        /// ours is not in it: then we cannot tell.</summary>
+        internal static bool? InVoice(int punActor)
+        {
+            var c = JoinedClient();
+            return c != null ? InVoiceRoom(c, punActor) : (bool?)null;
+        }
+
         /// <summary>The host does not want the voice room on this server.</summary>
         internal static bool Avoided(string address, out string why)
         {
@@ -94,13 +110,12 @@ namespace LateJoin.Host.Gate
         {
             try
             {
-                var c = VoiceClient();
-                string expected = ExpectedRoom();
-                if (c == null || expected == null || !c.InRoom || c.CurrentRoom == null || c.CurrentRoom.Name != expected) return; // judged only while the host itself is in voice
+                var c = JoinedClient();
+                if (c == null) return; // judged only while the host itself is in voice
 
-                if (_voiceRoom != expected)
+                if (_voiceRoom != c.CurrentRoom.Name)
                 {
-                    _voiceRoom = expected;
+                    _voiceRoom = c.CurrentRoom.Name;
                     _voiceAddress = c.GameServerAddress;
                     JoinDiagnostics.Note($"voice server: {_voiceAddress} ({c.CurrentRoom.PlayerCount} in the voice room)");
                     VoiceHistory.EnterRoom(_voiceAddress);
