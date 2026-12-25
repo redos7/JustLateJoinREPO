@@ -496,14 +496,24 @@ namespace LateJoin.Core
         /// </summary>
         internal static bool Stalled(int actor, out string why)
         {
-            why = null;
-            if (!Records.TryGetValue(actor, out var r) || r.Lobby || r.SpawnedAt < 0f) return false;
+            var pace = PaceOf(actor, out float value);
+            why = pace == Pace.Frozen ? $"frozen, nothing for {value:0}s" : pace == Pace.Crawling ? $"crawling, {value:0.0} events/s" : null;
+            return pace != Pace.Fine;
+        }
+
+        internal enum Pace { Fine, Crawling, Frozen }
+
+        /// <summary><see cref="Stalled"/> without the text. value: seconds silent (Frozen) or events a second (Crawling).</summary>
+        internal static Pace PaceOf(int actor, out float value)
+        {
+            value = 0f;
+            if (!Records.TryGetValue(actor, out var r) || r.Lobby || r.SpawnedAt < 0f) return Pace.Fine;
             float age = Time.realtimeSinceStartup - r.EnteredAt;
-            if (age < StalledAfter) return false;
+            if (age < StalledAfter) return Pace.Fine;
             float silent = r.Events == 0 ? age : age - r.LastAt;
-            if (silent >= SilentSeconds) { why = $"frozen, nothing for {silent:0}s"; return true; }
-            if (r.Rate >= 0f && r.Rate < CrawlRate) { why = $"crawling, {r.Rate:0.0} events/s"; return true; }
-            return false;
+            if (silent >= SilentSeconds) { value = silent; return Pace.Frozen; }
+            if (r.Rate >= 0f && r.Rate < CrawlRate) { value = r.Rate; return Pace.Crawling; }
+            return Pace.Fine;
         }
 
         /// <summary>Short send-rate note for LoadTracker's status line (frozen / crawling / running).</summary>

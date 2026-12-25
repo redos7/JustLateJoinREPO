@@ -187,7 +187,7 @@ namespace LateJoin.Core
             ClientFixes = c.Bind("Client", "Fixes", true,
                 "Fixes that help this machine when it joins someone else's game late (the host does not need them, but they make joining smoother). Restart required.");
             LoadingStatus = c.Bind("Client", "LoadingStatus", true,
-                "This machine: show LOADING, BUILDING or LOADED to the right of the name tag of a player who is still joining. STUCK (host only) = their load timed out. Once they are in: VOICE CONNECTED for a few seconds, or NO VOICE while their game is not in the voice chat.");
+                "This machine: show a status plate above the name tag of a player who is joining: how far they are, for how long, what they are doing, and their ping. STUCK (host only) = their load timed out. Once they are in: VOICE CONNECTED for a few seconds, or NO VOICE while their game is not in the voice chat.");
             IgnorePendingInArenaAndTruck = c.Bind("Advanced", "IgnorePendingInArenaAndTruck", true,
                 "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out.");
             QuietLateRpcs = c.Bind("Debug", "QuietLateRpcs", true,
