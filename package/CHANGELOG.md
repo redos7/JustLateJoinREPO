@@ -5,11 +5,12 @@
   the spot their game reports until it has spawned them, and a mod that corrects positions (RepoBridge) could throw it
   back and forth every second. Players without the mod see one move to the spawn point instead of the jumping
   (`Spawn.HoldSpawnPosition`).
-- The name tag of a player who is still joining shows LOADING, BUILDING or LOADED to the right of the name, over a
-  three-step bar for how far they are, and STUCK on the host if their load timed out. You see it if you have the mod
-  (`Client.LoadingStatus`).
-- Once that player is in, the same tag shows whether their voice chat works: VOICE CONNECTED for a few seconds, or
-  JOINING VOICE and, after 15 s, NO VOICE until they are connected.
+- A player who is still joining has a status plate above their name: LOADING, BUILDING or LOADED (STUCK on the host if
+  their load timed out), the time since they joined, a three-step bar for how far they are, what they are doing right
+  now (placing rooms, spawning in, ...) and their ping. The host also sees NO SIGNAL when their game has sent nothing
+  for a while, and GAME VERY SLOW when it sends almost nothing. You see it if you have the mod (`Client.LoadingStatus`).
+- Once that player is in, the same plate shows whether their voice chat works: VOICE CONNECTED for a few seconds (or
+  that their mic is muted), or JOINING VOICE and, after 15 s, NO VOICE until they are connected.
 
 ## 1.2.2
 - Host: works with SharedUpgradesPlus 1.7 (and 1.5) as it did with 1.6: its late-join share waits until the joiner's
