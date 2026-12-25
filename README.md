@@ -79,7 +79,7 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 
 **Client**
 - `Fixes`: fixes that help when this machine joins someone else's game late. These include the loading screen, grab strength, the hotbar, name tags, the results screen, and retrying a join that hit a briefly closed game.
-- `LoadingStatus`: show LOADING, BUILDING or LOADED to the right of the name tag of a player who is still joining, with a three-step bar for how far they are (STUCK, host only: their load timed out). Only people with the mod see it.
+- `LoadingStatus`: show LOADING, BUILDING or LOADED to the right of the name tag of a player who is still joining, with a three-step bar for how far they are (STUCK, host only: their load timed out). Once they are in, it shows VOICE CONNECTED for a few seconds, or JOINING VOICE and then NO VOICE for as long as their game is not in the voice chat. Only people with the mod see it.
 
 **Debug**
 - `VerboseLogging`: log every catch-up message.

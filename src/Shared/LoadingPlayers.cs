@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using LateJoin.Core;
+using LateJoin.Host.Gate;
 using Photon.Realtime;
 
 namespace LateJoin.Shared
@@ -64,6 +65,15 @@ namespace LateJoin.Shared
             var lg = LevelGenerator.Instance;
             bool built = lg != null && lg.ModulesReadyPlayerList != null && lg.ModulesReadyPlayerList.Contains(owner);
             return built ? LoadStage.Loaded : LoadStage.Building;
+        }
+
+        /// <summary>Is this player, who is done loading, connected to the voice chat? Null while they are still loading or
+        /// this machine is not in the voice chat itself. The voice link that ends the loading does not say it: the game sends
+        /// that over the normal room, also when their voice client never reached the voice server.</summary>
+        internal static bool? InVoice(PlayerAvatar a)
+        {
+            if (a == null || a.photonView == null || a.voiceChatPhotonViewID <= 0) return null;
+            return VoiceServerWatch.InVoice(a.photonView.OwnerActorNr);
         }
     }
 }
