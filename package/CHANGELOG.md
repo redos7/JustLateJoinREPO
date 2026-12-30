@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.6
 - Host: a server-list lobby stays in the server list after you take it over. Before, if you had joined it through a
   Steam invite and then became host (the old host left), the join gate treated it as a private lobby and hid it from
   the server list every time it opened or closed; it never came back. The gate now also counts a lobby as public when
