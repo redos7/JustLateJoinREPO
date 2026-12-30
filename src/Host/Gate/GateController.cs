@@ -421,12 +421,24 @@ namespace LateJoin.Host.Gate
             _lastCloseAt = Time.realtimeSinceStartup;
         }
 
-        /// <summary>Public/server-list or matchmaking game (G5/G8). Mirrors vanilla's own branch (LobbyMenuOpen, RunManagerPUN.Start); never SteamLobbyManager.privateLobby, which LockLobby forces to true.</summary>
+        /// <summary>
+        /// Public/server-list or matchmaking game (G5/G8). Mirrors vanilla's own branch (LobbyMenuOpen, RunManagerPUN.Start);
+        /// never SteamLobbyManager.privateLobby, which LockLobby forces to true.
+        /// connectRandom only says how this game entered the room: a player who joined a server-list room through a Steam
+        /// invite has it false (SteamLobbyManager.JoinSteamLobby) and keeps it false after becoming host, so the room is
+        /// also advertised when it carries the server-list name. Vanilla sets "server_name" only on rooms it creates for
+        /// the server list (NetworkConnect.OnConnectedToMaster); private Steam rooms never have it.
+        /// </summary>
         internal static bool Advertised()
         {
             var gm = GameManager.instance;
-            return gm != null && gm.connectRandom;
+            if (gm != null && gm.connectRandom) return true;
+            var props = PhotonNetwork.CurrentRoom?.CustomProperties;
+            return props != null && props.TryGetValue(ServerNameKey, out var name) && name is string s && !string.IsNullOrEmpty(s);
         }
+
+        /// <summary>The room property vanilla lists for server-list rooms (NetworkConnect.CustomRoomPropertiesForLobby).</summary>
+        internal const string ServerNameKey = "server_name";
 
         /// <summary>Unlock the Steam lobby the way the game would for this lobby type (G5), or per SharePermissions' policy (G13).</summary>
         internal static void UnlockSteam(string spPolicy)

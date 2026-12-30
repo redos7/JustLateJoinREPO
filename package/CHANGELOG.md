@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Host: a server-list lobby stays in the server list after you take it over. Before, if you had joined it through a
+  Steam invite and then became host (the old host left), the join gate treated it as a private lobby and hid it from
+  the server list every time it opened or closed; it never came back. The gate now also counts a lobby as public when
+  it has a server-list name.
+
 ## 1.2.5
 - The Russian text on the status plate no longer sits too high: the title touched the top edge, and the line below ran into
   the bar.
