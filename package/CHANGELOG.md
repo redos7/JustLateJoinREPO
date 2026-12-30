@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- The Russian text on the status plate no longer sits too high: the title touched the top edge, and the line below ran into
+  the bar.
+
 ## 1.2.4
 - The status plate of a joining player is in Russian when the game is set to Russian.
 - The name and status plate of a joining player now show all the time until they are fully in, also from far away and

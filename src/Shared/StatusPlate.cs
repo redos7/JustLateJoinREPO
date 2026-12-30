@@ -50,7 +50,7 @@ namespace LateJoin.Shared
         private const float ColumnGap = 0.45f * Em;
         private const float TitleSize = 0.55f * Em;
         private const float DetailSize = 0.42f * Em;
-        // From the bottom of the plate.
+        // From the bottom of the plate, to the middle of the capitals and of the bar.
         private const float TitleY = 0.98f * Em;
         private const float BarY = 0.625f * Em;
         private const float DetailY = 0.31f * Em;
@@ -133,6 +133,7 @@ namespace LateJoin.Shared
 
             internal float Width => string.IsNullOrEmpty(Text.text) ? 0f : Text.textBounds.size.x;
 
+            /// <param name="y">Where the text's baseline goes.</param>
             internal void PutLeft(float x, float y) => Put(x, y);
             internal void PutRight(float x, float y) => Put(x - Width, y);
 
@@ -288,10 +289,11 @@ namespace LateJoin.Shared
             float needed = Mathf.Max(Row(_title, _time), Row(_detail, _ping));
             _width = Mathf.Max(needed, sameStage ? _width : MinWidth);
             float left = -_width * 0.5f, right = -left;
-            _title.PutLeft(left, TitleY);
-            _time.PutRight(right, TitleY);
-            _detail.PutLeft(left, DetailY);
-            _ping.PutRight(right, DetailY);
+            float titleBase = TitleY - _capMiddle * TitleSize, detailBase = DetailY - _capMiddle * DetailSize;
+            _title.PutLeft(left, titleBase);
+            _time.PutRight(right, titleBase);
+            _detail.PutLeft(left, detailBase);
+            _ping.PutRight(right, detailBase);
 
             Place(_back, left - Pad, Height * 0.5f, _width + Pad * 2f, Height);
             float step = (_width - StepGap * (_steps.Length - 1)) / _steps.Length;
@@ -372,7 +374,9 @@ namespace LateJoin.Shared
             text.font = name.font;
             text.fontSharedMaterial = name.fontSharedMaterial;
             text.fontStyle = name.fontStyle;
-            text.alignment = TextAlignmentOptions.CaplineLeft;
+            // By the baseline, which all fonts share. Not CaplineLeft: that goes by the capital height each font asset states,
+            // and the game's Cyrillic one states 0, so a word with only Cyrillic letters sat half a letter too high.
+            text.alignment = TextAlignmentOptions.BaselineLeft;
             text.textWrappingMode = TextWrappingModes.NoWrap;
             text.overflowMode = TextOverflowModes.Overflow;
             text.raycastTarget = false;
