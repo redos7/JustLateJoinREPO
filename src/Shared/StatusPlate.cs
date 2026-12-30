@@ -10,6 +10,7 @@ namespace LateJoin.Shared
         /// <summary>Nothing: still loading, not known, or shown long enough.</summary>
         None,
         Joining,
+        /// <summary>In the game and in the voice chat: fully in.</summary>
         Connected,
         Missing,
     }
@@ -19,7 +20,7 @@ namespace LateJoin.Shared
     {
         internal LoadStage Stage;
         internal LoadInfo Load;
-        /// <summary>LoadingPlayers.InVoice: null while they load, or when we cannot tell.</summary>
+        /// <summary>LoadingPlayers.InVoice: null when we cannot tell. Not read while they load.</summary>
         internal bool? InVoice;
         internal bool Muted;
         /// <summary>Milliseconds, 0 = not known yet.</summary>
@@ -60,9 +61,12 @@ namespace LateJoin.Shared
         private const float FadeTime = 0.25f;
         private const float PulseTime = 1.1f;
         private const float StepAhead = 0.22f;     // alpha of a step that is still to come
+        // Smallest font size of a name that KeepsName shows: how the game draws one 10 m away. Its own size is 20 minus the
+        // distance, which is unreadable from about 15 m, where names stop to show, and negative (upside down) from 20 m.
+        private const float MinNameSize = 10f;
 
         private const float JoiningVoiceTime = 15f; // not in the voice chat for this long after loading: NO VOICE
-        private const float ConnectedTime = 5f;     // VOICE CONNECTED: this long in view,
+        private const float ConnectedTime = 5f;     // CONNECTED: this long in view,
         private const float ConnectedExpiry = 60f;  // but not to someone who first looks at them long after
 
         // As dark as the hotbar slots, so the words read over snow as well as in a dark room.
@@ -84,7 +88,7 @@ namespace LateJoin.Shared
         private Content _shown;
         private bool _laidOut;
         private float _width;
-        private float _capMiddle;                  // half the height of a capital, in font sizes
+        private readonly float _capMiddle;         // half the height of a capital of the name's font, in font sizes
 
         private int _done;
         private int _joinSeconds;
@@ -92,17 +96,22 @@ namespace LateJoin.Shared
         private float _connectedSince = -1f;
         private float _connectedShown;
         private float _fade;
+        private bool _nameKept;                    // KeepsName, or the name did not fade out since
+
+        /// <summary>The player is not fully in yet, or was only just: their name should show without looking at them.</summary>
+        internal bool KeepsName { get; private set; }
 
         /// <summary>Everything the words on the plate depend on.</summary>
         private struct Content
         {
+            internal StatusWords Words;
             internal LoadStage Stage;
             internal VoiceStage Voice;
             internal LoadNote Note;
             internal int Seconds, Silent, Ping;
             internal bool Muted;
 
-            internal bool SameStage(in Content o) => Stage == o.Stage && Voice == o.Voice;
+            internal bool SameStage(in Content o) => Words == o.Words && Stage == o.Stage && Voice == o.Voice;
 
             internal bool Same(in Content o) => SameStage(o) && Note == o.Note && Seconds == o.Seconds && Silent == o.Silent
                                                 && Ping == o.Ping && Muted == o.Muted;
@@ -147,6 +156,11 @@ namespace LateJoin.Shared
             _time = Words("Time", name, TitleSize);
             _detail = Words("Detail", name, DetailSize);
             _ping = Words("Ping", name, DetailSize);
+
+            // Measured on a plain letter: other alphabets come from another font, and some of their capitals have dots on top.
+            _title.Set("H", Color.clear);
+            var capital = _title.Text.textInfo.characterInfo[0];
+            _capMiddle = ((capital.topLeft.y + capital.bottomLeft.y) * 0.5f - capital.baseLine) / TitleSize;
         }
 
         /// <summary>Per frame, after the name. False once there is nothing left to say about the player and the plate has
@@ -161,6 +175,12 @@ namespace LateJoin.Shared
             // Also while nobody looks. Not for STUCK: it shows how far they got.
             if (loading && stage != LoadStage.Stuck) _done = stage - LoadStage.Loading;
             if (loading) _joinSeconds = status.Load.Seconds;
+            // Not for NO VOICE: that can last, and they are in.
+            KeepsName = loading || voice == VoiceStage.Joining || voice == VoiceStage.Connected;
+            // Until the name has faded out, or it would jump to its own size while it still shows.
+            if (KeepsName) _nameKept = true;
+            else if (name.color.a <= 0.01f) _nameKept = false;
+            if (_nameKept && name.fontSize < MinNameSize) name.fontSize = MinNameSize;
             float size = name.fontSize; // 20 minus the distance: zero and less when far away
             bool visible = name.color.a > 0.01f && size > 0.5f && name.textInfo != null && name.textInfo.characterCount > 0;
             if (!visible)
@@ -170,13 +190,14 @@ namespace LateJoin.Shared
                     _fade = 0f;
                     Paint(0f, stage, voice);
                 }
-                return active;
+                return active || _nameKept;
             }
 
             if (active)
             {
                 var content = new Content
                 {
+                    Words = StatusWords.Current,
                     Stage = stage,
                     Voice = voice,
                     Note = status.Load.Note,
@@ -188,7 +209,11 @@ namespace LateJoin.Shared
                 if (!_laidOut || !content.Same(_shown)) Show(content);
             }
             _fade = Mathf.MoveTowards(_fade, active ? 1f : 0f, Time.deltaTime / FadeTime);
-            if (!active && _fade <= 0f) return false;
+            if (!active && _fade <= 0f)
+            {
+                Paint(0f, stage, voice);
+                return _nameKept;
+            }
             if (voice == VoiceStage.Connected) _connectedShown += Time.deltaTime;
             Paint(Mathf.Clamp01(name.color.a / NameAlpha) * _fade, stage, voice);
 
@@ -256,7 +281,7 @@ namespace LateJoin.Shared
 
             if (c.Voice != VoiceStage.None) SayVoice(c);
             else SayLoading(c);
-            if (c.Ping > 0) _ping.Set(c.Ping + " MS", PingColor(c.Ping));
+            if (c.Ping > 0) _ping.Set(c.Ping + " " + c.Words.Milliseconds, PingColor(c.Ping));
             else _ping.Set("", Grey);
 
             // Within a stage the plate only grows, so it does not twitch with every second and ping.
@@ -271,9 +296,6 @@ namespace LateJoin.Shared
             Place(_back, left - Pad, Height * 0.5f, _width + Pad * 2f, Height);
             float step = (_width - StepGap * (_steps.Length - 1)) / _steps.Length;
             for (int i = 0; i < _steps.Length; i++) Place(_steps[i], left + i * (step + StepGap), BarY, step, BarHeight);
-
-            var first = _title.Text.textInfo.characterInfo[0];
-            _capMiddle = ((first.topLeft.y + first.bottomLeft.y) * 0.5f - first.baseLine) / TitleSize;
         }
 
         private static float Row(Label left, Label right)
@@ -284,41 +306,43 @@ namespace LateJoin.Shared
 
         private void SayLoading(in Content c)
         {
+            var words = c.Words;
             switch (c.Stage)
             {
-                case LoadStage.Building: _title.Set("BUILDING", Amber); break;
-                case LoadStage.Loaded: _title.Set("LOADED", Color.white); break;
-                case LoadStage.Stuck: _title.Set("STUCK", Red); break;
-                default: _title.Set("LOADING", Orange); break;
+                case LoadStage.Building: _title.Set(words.Building, Amber); break;
+                case LoadStage.Loaded: _title.Set(words.Loaded, Color.white); break;
+                case LoadStage.Stuck: _title.Set(words.Stuck, Red); break;
+                default: _title.Set(words.Loading, Orange); break;
             }
             _time.Set(Clock(c.Seconds), _title.Color);
             switch (c.Note)
             {
-                case LoadNote.OpeningLevel: _detail.Set("OPENING THE LEVEL", Grey); break;
-                case LoadNote.WaitingForHost: _detail.Set("WAITING FOR HOST", Grey); break;
-                case LoadNote.PlacingRooms: _detail.Set("PLACING ROOMS", Grey); break;
-                case LoadNote.SpawningIn: _detail.Set("SPAWNING IN", Grey); break;
-                case LoadNote.CatchingUp: _detail.Set("CATCHING UP", Grey); break;
-                case LoadNote.Entering: _detail.Set("ENTERING", Grey); break;
-                case LoadNote.VerySlow: _detail.Set("GAME VERY SLOW", Amber); break;
-                case LoadNote.NoSignal: _detail.Set("NO SIGNAL " + Clock(c.Silent), Red); break;
-                case LoadNote.TimedOut: _detail.Set("TIMED OUT", Red); break;
+                case LoadNote.OpeningLevel: _detail.Set(words.OpeningLevel, Grey); break;
+                case LoadNote.WaitingForHost: _detail.Set(words.WaitingForHost, Grey); break;
+                case LoadNote.PlacingRooms: _detail.Set(words.PlacingRooms, Grey); break;
+                case LoadNote.SpawningIn: _detail.Set(words.SpawningIn, Grey); break;
+                case LoadNote.CatchingUp: _detail.Set(words.CatchingUp, Grey); break;
+                case LoadNote.Entering: _detail.Set(words.Entering, Grey); break;
+                case LoadNote.VerySlow: _detail.Set(words.VerySlow, Amber); break;
+                case LoadNote.NoSignal: _detail.Set(words.NoSignal + " " + Clock(c.Silent), Red); break;
+                case LoadNote.TimedOut: _detail.Set(words.TimedOut, Red); break;
                 default: _detail.Set("", Grey); break;
             }
         }
 
         private void SayVoice(in Content c)
         {
+            var words = c.Words;
             switch (c.Voice)
             {
-                case VoiceStage.Joining: _title.Set("JOINING VOICE", Amber); break;
-                case VoiceStage.Connected: _title.Set("VOICE CONNECTED", Green); break;
-                default: _title.Set("NO VOICE", Red); break;
+                case VoiceStage.Joining: _title.Set(words.JoiningVoice, Amber); break;
+                case VoiceStage.Connected: _title.Set(words.Connected, Green); break;
+                default: _title.Set(words.NoVoice, Red); break;
             }
             _time.Set(c.Voice == VoiceStage.Connected ? "" : Clock(c.Seconds), _title.Color);
-            if (c.Voice == VoiceStage.Missing) _detail.Set("CAN'T HEAR OR TALK", Grey);
-            else if (c.Voice == VoiceStage.Connected && c.Muted) _detail.Set("MIC MUTED", Amber);
-            else _detail.Set("JOINED IN " + Clock(_joinSeconds), Grey);
+            if (c.Voice == VoiceStage.Missing) _detail.Set(words.CantHearOrTalk, Grey);
+            else if (c.Voice == VoiceStage.Connected && c.Muted) _detail.Set(words.MicMuted, Amber);
+            else _detail.Set(words.JoinedIn + " " + Clock(_joinSeconds), Grey);
         }
 
         private static string Clock(int seconds) => seconds / 60 + ":" + (seconds % 60).ToString("00");
