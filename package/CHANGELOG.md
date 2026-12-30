@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.4
 - The status plate of a joining player is in Russian when the game is set to Russian.
 - The name and status plate of a joining player now show all the time until they are fully in, also from far away and
   through walls. Before, you had to look at them. As with any name, they stay hidden while you spectate, have the map
