@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.5
 - The Russian text on the status plate no longer sits too high: the title touched the top edge, and the line below ran into
   the bar.
 
