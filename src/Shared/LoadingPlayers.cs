@@ -57,6 +57,9 @@ namespace LateJoin.Shared
         // Clients only: actors that entered while this machine was in the current level, and when (realtime).
         private static readonly Dictionary<int, float> Entered = new Dictionary<int, float>();
 
+        // Avatars of this level that were seen walking before their voice link arrived.
+        private static readonly HashSet<PlayerAvatar> Walked = new HashSet<PlayerAvatar>();
+
         internal static void OnEntered(Player p)
         {
             if (p == null || p.IsLocal || Cfg.ClientFixes == null || !Cfg.ClientFixes.Value) return;
@@ -68,7 +71,11 @@ namespace LateJoin.Shared
             if (p != null) Entered.Remove(p.ActorNumber);
         }
 
-        internal static void Clear() => Entered.Clear();
+        internal static void Clear()
+        {
+            Entered.Clear();
+            Walked.Clear();
+        }
 
         internal static bool IsLoading(PlayerAvatar a) => Stage(a) != LoadStage.None;
 
@@ -93,6 +100,21 @@ namespace LateJoin.Shared
             var lg = LevelGenerator.Instance;
             bool built = lg != null && lg.ModulesReadyPlayerList != null && lg.ModulesReadyPlayerList.Contains(owner);
             return built ? LoadStage.Loaded : LoadStage.Building;
+        }
+
+        /// <summary>
+        /// <see cref="Stage"/> for the status plate: also over once the player was seen walking, which their game only does in
+        /// gameState.Main (acs/PlayerController.cs:662-667). Usually the voice link says so first, but it can come late or never
+        /// (no voice object on their side), and then they would run around as LOADED or STUCK. Only for the plate: what the
+        /// host still holds back or sends to a loading player goes by Stage and JoinTracker. Call it every frame, so that a
+        /// short step is not missed.
+        /// </summary>
+        internal static LoadStage ShownStage(PlayerAvatar a)
+        {
+            var stage = Stage(a);
+            if (stage == LoadStage.None) return LoadStage.None;
+            if (a.isMoving) Walked.Add(a);
+            return Walked.Contains(a) ? LoadStage.None : stage;
         }
 
         /// <summary>The details behind <see cref="Stage"/>, for a player whose stage is not None.</summary>
@@ -129,13 +151,31 @@ namespace LateJoin.Shared
         /// <summary>The player muted their own microphone (the game's mute key).</summary>
         internal static bool Muted(PlayerAvatar a) => a != null && a.voiceChatFetched && a.voiceChat != null && a.voiceChat.toggleMute;
 
-        /// <summary>Is this player, who is done loading, connected to the voice chat? Null while they are still loading or
-        /// this machine is not in the voice chat itself. The voice link that ends the loading does not say it: the game sends
-        /// that over the normal room, also when their voice client never reached the voice server.</summary>
+        /// <summary>Is this player, who is done loading, connected to the voice chat? Null when this machine is not in the
+        /// voice chat itself. The voice link that ends the loading does not say it: the game sends that over the normal room,
+        /// also when their voice client never reached the voice server.</summary>
         internal static bool? InVoice(PlayerAvatar a)
         {
-            if (a == null || a.photonView == null || a.voiceChatPhotonViewID <= 0) return null;
-            return VoiceServerWatch.InVoice(a.photonView.OwnerActorNr);
+            if (a == null || a.photonView == null) return null;
+            return VoiceReachesUs(a) ? true : VoiceServerWatch.InVoice(a.photonView.OwnerActorNr);
+        }
+
+        /// <summary>Their microphone's stream is connected to their voice object on this machine, so we hear them when they
+        /// speak. Photon removes the stream when they leave the voice chat.</summary>
+        private static bool VoiceReachesUs(PlayerAvatar a)
+        {
+            var voice = a.voiceChatFetched ? a.voiceChat : null;
+            if (voice == null && RunManager.instance != null)
+            {
+                // Not linked to the avatar yet: by its owner.
+                foreach (var v in RunManager.instance.voiceChats)
+                {
+                    if (v == null || v.photonView == null || v.photonView.OwnerActorNr != a.photonView.OwnerActorNr) continue;
+                    voice = v;
+                    break;
+                }
+            }
+            return voice != null && voice.speaker != null && voice.speaker.IsLinked;
         }
     }
 }

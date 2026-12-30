@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- The status plate of a joining player is in Russian when the game is set to Russian.
+- The name and status plate of a joining player now show all the time until they are fully in, also from far away and
+  through walls. Before, you had to look at them. As with any name, they stay hidden while you spectate, have the map
+  open or turned player names off.
+- A joining player counts as in the game as soon as they walk, and as connected to the voice chat as soon as their voice
+  reaches you. Before, the plate could keep saying LOADED, STUCK or NO VOICE for someone who was already playing. Once
+  both are true it says CONNECTED (was VOICE CONNECTED).
+
 ## 1.2.3
 - A player who is still loading now stays at their spawn point. Before, their avatar jumped between the spawn point and
   the spot their game reports until it has spawned them, and a mod that corrects positions (RepoBridge) could throw it
