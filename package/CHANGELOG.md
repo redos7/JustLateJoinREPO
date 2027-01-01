@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.7
 - Host: late joiners now see item batteries. On guns, melee weapons, staffs, carts and vehicles the battery bar was
   invisible for anyone who joined during the level.
 - Host: the arena race no longer hangs when someone is still loading as it starts. A player who arrives after the
