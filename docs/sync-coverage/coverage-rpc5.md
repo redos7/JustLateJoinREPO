@@ -6,7 +6,7 @@ The send-site lists in chunk5.txt are matched by method name, so they include se
 
 | rpc | cat | reason / where covered |
 |---|---|---|
-| ArenaRace.StateSetRPC | 3 | Arena only (LevelGenerator.cs:762). The room stays closed in the arena (GateController.cs:78, S8), so no late joiner can be there. |
+| ArenaRace.StateSetRPC | 3 | Arena only (LevelGenerator.cs:762). The room stays closed in the arena (GateController, S8), so nobody can join there. A joiner carried over while still loading was already in the room (see Host/Barriers/ArenaPending.cs). |
 | ArenaRace.SetWinnerRPC | 3 | Arena only. The gate keeps the room closed (S8). |
 | ArenaRace.PiecePassedRPC | 3 | Arena only. The gate keeps the room closed (S8). |
 | ArenaRace.ActivateCrownRPC | 3 | Arena only. The gate keeps the room closed (S8). |

@@ -15,19 +15,22 @@ namespace LateJoin.Host.Steps
     //  ItemTracker: display only; skipped with an empty battery, where every client turns it off itself after 2 s.
     //  ItemStaffTorque/Void/ZeroGravity: local edge check (prevToggleState is private to each client), so the joiner
     //    shows one local deny/cast flash at the next grab. Visual only; the press is no longer lost.
-    // Never: ItemUpgrade (onToggle -> PlayerUpgrade spends the upgrade locally), ItemGrenade, ItemMine, ItemHealthPack,
-    // ItemLadder (client edge detection), and anything else not listed above.
+    //  ItemMine, ItemLadder: toggleState is only read behind a master gate and the prefabs have no onToggle listener; this
+    //    only fixes the joiner's first press (the disarm press of an armed mine). A mine plays one device-on sound.
+    // Never: ItemUpgrade (onToggle -> PlayerUpgrade spends the upgrade locally), ItemGrenade, ItemHealthPack, and anything
+    // else not listed above.
     internal static class ItemToggleReplay
     {
         private static readonly Type[] Polled =
         {
             typeof(ItemOrb), typeof(ItemGun), typeof(ItemCartCannonMain), typeof(ItemDrone), typeof(ItemWalkieTalkie),
             typeof(ItemLeafBlower), typeof(ItemTracker), typeof(ItemStaffTorque), typeof(ItemStaffVoid), typeof(ItemStaffZeroGravity),
+            typeof(ItemMine), typeof(ItemLadder),
         };
 
         private static readonly Type[] Never =
         {
-            typeof(ItemUpgrade), typeof(ItemGrenade), typeof(ItemMine), typeof(ItemHealthPack), typeof(ItemLadder),
+            typeof(ItemUpgrade), typeof(ItemGrenade), typeof(ItemHealthPack),
         };
 
         // Inspector-wired onToggle targets checked in the decompile: all return early unless master.

@@ -86,6 +86,16 @@ namespace LateJoin.Core
         /// <summary>Item 5: last realtime HostHold still held this joiner's loading screen; -1 when never in this level.</summary>
         internal float WatchdogHeldAt = -1f;
 
+        /// <summary>Realtime ModulesStep finished for this entry in this level; -1 when not yet.</summary>
+        internal float ModulesDoneAt = -1f;
+        /// <summary>ReleaseStuckBuild: 0 = nothing sent, 1 = AllPlayerSpawnedRPC re-sent, 2 = module target set to 0.</summary>
+        internal int BuildRelease;
+        internal float BuildReleaseAt = -1f;
+        /// <summary>Module replay of this level, for the join record: sent, refused by Net.Rpc, received live, host target (-1 = the step has not run).</summary>
+        internal int ModulesSent, ModulesFailed, ModulesLive, ModulesTarget = -1;
+        /// <summary>Realtime their VolumesAndSwitchReadyRPC arrived: they handled everything sent before our W3, the module replay included.</summary>
+        internal float VolumesReadyAt = -1f;
+
         private readonly HashSet<string> _once = new HashSet<string>();
 
         internal JoinEntry(Player p)
@@ -180,8 +190,11 @@ namespace LateJoin.Core
 
         /// <summary>An unbuilt joiner whose build has run this long since it entered counts as stalled for the gate.</summary>
         private const float StalledBuildSeconds = 45f;
-        /// <summary>A stalled unbuilt joiner that holds a later joiner's level setup this long after entering may be kicked (IsBlocking).</summary>
-        private const float StalledKickSeconds = 60f;
+        /// <summary>
+        /// A stalled unbuilt joiner that holds a later joiner's level setup this long after entering may be kicked (IsBlocking).
+        /// Field records: builders that looked stalled on the way still finished at 72, 74, 97 and 119 s.
+        /// </summary>
+        private const float StalledKickSeconds = 120f;
 
         /// <summary>
         /// Item 6 B (#13), parallel joins: every client's Generate parks at acs/LevelGenerator.cs:514 until each room player's
@@ -297,6 +310,7 @@ namespace LateJoin.Core
                 e.JoinedSeen = false;
                 e.OwnLoadDoneAt = -1f;
                 e.LoadingLent = false;
+                e.VolumesReadyAt = -1f;
                 try { SignalsReset?.Invoke(e); }
                 catch (Exception ex) { Log.Error("SignalsReset handler threw: " + ex); }
             }
@@ -326,6 +340,8 @@ namespace LateJoin.Core
                 e.SkipModuleReplay = true;
                 return;
             }
+            if (e.BuildRelease > 0 && e.Phase == JoinPhase.InScene)
+                JoinDiagnostics.Note($"{e.Name} reported their level {Time.realtimeSinceStartup - e.BuildReleaseAt:0.0}s after the build release (stage {e.BuildRelease})");
             Advance(e, JoinPhase.ModulesReady);
         }
 
@@ -373,6 +389,8 @@ namespace LateJoin.Core
             e.WatchdogRounds = 0;
             e.WatchdogAt = -1f;
             e.WatchdogHeldAt = -1f;
+            e.BuildRelease = 0;
+            e.BuildReleaseAt = -1f;
             // Keep the first arrival in this level: host broadcasts after it already reached the joiner's new Main (#8).
             if (!_lateArrivals.ContainsKey(e.Actor)) _lateArrivals[e.Actor] = Time.realtimeSinceStartup;
             if (!e.CarriedOverLevel) _menuArrivals.Add(e.Actor);
@@ -520,6 +538,7 @@ namespace LateJoin.Core
                     else KickUnbuilt(e);
                     continue;
                 }
+                if (generated) ReleaseStuckBuild(e, now);
                 LoadingWatchdog(e, now);
             }
         }
@@ -552,7 +571,8 @@ namespace LateJoin.Core
         /// was generated), every other non-host client that already reported (they play without fog, grading and music);
         /// Excluded or not (audit [2]). For a joiner that entered a running level, any later joiner whose ModulesReadyRPC came after it
         /// entered (audit [5]: that Generate never runs the fog, grading and music setup). Those are not on a loading screen
-        /// (their start comes from the host's buffered GenerateDone), so this case still needs the entry to have timed out.
+        /// (their start comes from the host's buffered GenerateDone), so this case needs the entry to have timed out, or to be
+        /// frozen or crawling StalledKickSeconds after it entered.
         /// <paramref name="waitersSince"/> is when the waiting clients' level started; <paramref name="loading"/> says
         /// whether the entry was in the room for this level's Generate (every settled client waits, on the fixed clock).
         /// </summary>
@@ -583,9 +603,9 @@ namespace LateJoin.Core
             }
             else
             {
-                // A slow but healthy joiner only costs them a few seconds of fog and music. With parallel joins a stalled one
-                // (frozen or crawling, unbuilt past StalledKickSeconds; field records: none of those ever finished) would cost
-                // every later joiner fog and music until its 4-minute timeout, so it counts as blocking from then on.
+                // A slow but healthy joiner only costs them a few seconds of fog and music. One that is still frozen or crawling
+                // past StalledKickSeconds (the slowest builder on record finished at 119 s) would cost every later joiner fog and
+                // music until its 4-minute timeout, so it counts as blocking from then on.
                 if (!e.Excluded && !(Time.realtimeSinceStartup - e.EnteredAt > StalledKickSeconds && JoinDiagnostics.Stalled(e.Actor, out _))) return false;
                 foreach (var kv in _modulesReadyAt)
                 {
@@ -714,6 +734,42 @@ namespace LateJoin.Core
         }
 
         /// <summary>
+        /// Since the module replay (live modules: since our InScene stage). A joiner that enters a running level gets both before
+        /// vanilla's 'Press Back to exit' prompt, 25 s into its loading screen (acs/NetworkManager.cs:209-216). One whose scene was
+        /// up while the host was still generating (carried over a level change) started that clock earlier and may see it first.
+        /// </summary>
+        private const float BuildNudgeSeconds = 12f, BuildForceSeconds = 16f;
+
+        /// <summary>
+        /// Best effort for a joiner that never reports its level although its game runs (two field cases, cause unknown). Before
+        /// ModulesReadyRPC a client's Generate has only two open waits: AllPlayersReady (acs/LevelGenerator.cs:456) and the module
+        /// count (:501). AllPlayerSpawnedRPC and ModuleAmountRPC end them; both are MasterOnly and only set fields. Two stages, so
+        /// the log shows which wait it was. Target 0 cannot let a merely slow joiner in early: messages are handled in order, so
+        /// every connection RPC sent before it has run by then. Only a joiner that lost one gets in with that room unfinished,
+        /// instead of not at all. Never re-send the connections: ModulePropSwitch.Setup rotates on every call (ModulesStep).
+        /// </summary>
+        private static void ReleaseStuckBuild(JoinEntry e, float now)
+        {
+            if (!Cfg.LoadingWatchdog.Value || e.Phase != JoinPhase.InScene || e.LevelSerial != LevelSerial
+                || e.ModulesReadyLevel == LevelSerial || e.ModulesDoneAt < 0f || e.BuildRelease >= 2) return;
+            float since = now - Mathf.Max(e.ModulesDoneAt, e.PhaseAt);
+            if (since < (e.BuildRelease == 0 ? BuildNudgeSeconds : BuildForceSeconds)) return;
+            var nm = NetworkManager.instance;
+            var lg = LevelGenerator.Instance;
+            if (nm == null || lg == null) return;
+            e.BuildRelease++;
+            e.BuildReleaseAt = now;
+            if (e.BuildRelease == 1)
+            {
+                bool ok = Net.Rpc(nm.photonView, "AllPlayerSpawnedRPC", e.Player);
+                JoinDiagnostics.Note($"{e.Name} is still building {since:0}s after the module replay; 'all players spawned' {(ok ? "re-sent" : "could not be re-sent")}");
+                return;
+            }
+            bool sent = Net.Rpc(lg.PhotonView, "ModuleAmountRPC", e.Player, 0);
+            JoinDiagnostics.Note($"{e.Name} is still building {since:0}s after the module replay; {(sent ? "told their game to stop waiting for modules" : "the module release could not be sent")}");
+        }
+
+        /// <summary>
         /// The joiner's avatar is what still holds the host's gameStateStart: in a level, shop, arena or tutorial it counts down
         /// only once every PlayerList avatar has levelAnimationCompleted (acs/LoadingUI.cs:165-179, acs/GameDirector.cs:186-216).
         /// </summary>
@@ -831,6 +887,7 @@ namespace LateJoin.Core
             _modulesReadyAt.Clear();
             Shared.LoadingPlayers.Clear();
             _levelStartAt = Time.realtimeSinceStartup;
+            _tookOver = false;
             foreach (var e in _entries.Values)
             {
                 e.CarriedOverLevel = true;
@@ -852,6 +909,12 @@ namespace LateJoin.Core
                 e.WatchdogRounds = 0;
                 e.WatchdogAt = -1f;
                 e.WatchdogHeldAt = -1f;
+                e.ModulesDoneAt = -1f;
+                e.BuildRelease = 0;
+                e.BuildReleaseAt = -1f;
+                e.ModulesSent = e.ModulesFailed = e.ModulesLive = 0;
+                e.ModulesTarget = -1;
+                e.VolumesReadyAt = -1f;
                 // Excluded stays (no new timeouts for a joiner that already timed out); it still keeps the room closed
                 // until it reports ModulesReady (#13). EnterInScene clears it once they show progress. Exception: one that
                 // was already playing the last level (only its Joined signal was missing) gets a fresh start, so a slow
@@ -912,14 +975,49 @@ namespace LateJoin.Core
             }
         }
 
+        /// <summary>This machine was just made host by a hand-over mod. Only the old host had entries for players still loading.</summary>
+        private bool _tookOver;
+
         public void OnMasterClientSwitched(Player newMasterClient)
         {
-            // REPO ends the session on a master switch; nothing to hand over.
+            // Vanilla ends the session on a master switch. A hand-over mod (SharePermissions) keeps it and then reloads the scene:
+            // AdoptLoading takes over from there.
             foreach (var e in _entries.Values.ToList()) Drop(e, "master switched");
+            _tookOver = newMasterClient != null && newMasterClient.IsLocal;
+        }
+
+        /// <summary>
+        /// First RestartScene call after a take-over. Players who are still loading become pending, or RestartScene would wait for
+        /// their outro forever (only their own game can report it) and keep the whole lobby on the black screen; from here on they
+        /// are like any joiner carried over a level change. Not done in OnMasterClientSwitched: SharePermissions can also move the
+        /// role without a reload, and an entry made mid-level would ignore the player's later signals (SceneLevel, #8).
+        /// </summary>
+        internal void AdoptLoading()
+        {
+            if (!_tookOver) return;
+            _tookOver = false;
+            var gd = GameDirector.instance;
+            // Any state from Main on, the outro included: SharePermissions takes the role back and reloads when the new host
+            // fails after it already started the outro. Before Main this machine is loading itself and cannot judge the others.
+            if (!Net.IsHost || gd == null || gd.currentState < GameDirector.gameState.Main) return;
+            var ready = LevelGenerator.Instance != null ? LevelGenerator.Instance.ModulesReadyPlayerList : null;
+            foreach (var p in PhotonNetwork.PlayerListOthers)
+            {
+                if (!Net.InRoom(p) || _entries.ContainsKey(p.ActorNumber)) continue;
+                var a = gd.PlayerList.FirstOrDefault(x => x != null && x.photonView != null && x.photonView.Owner == p);
+                // The voice link is only sent from gameState.Main: they are playing.
+                if (a != null && (a.voiceChatFetched || a.voiceChatPhotonViewID > 0)) continue;
+                var e = new JoinEntry(p) { EnteredDuringTransition = true };
+                if (a != null) e.SceneLevel = LevelSerial;
+                if (ready != null && ready.Contains(p)) e.ModulesReadyLevel = LevelSerial;
+                _entries[e.Actor] = e;
+                Log.Info($"{e.Name} ({e.Actor}) was still loading when this machine became the host; not waiting for them");
+            }
         }
 
         public void OnLeftRoom()
         {
+            _tookOver = false;
             _entries.Clear();
             _lateArrivals.Clear();
             _menuArrivals.Clear();
@@ -938,6 +1036,7 @@ namespace LateJoin.Core
         public void OnCreateRoomFailed(short returnCode, string message) { }
         public void OnJoinedRoom()
         {
+            _tookOver = false;
             _entries.Clear();
             _lateArrivals.Clear();
             _menuArrivals.Clear();

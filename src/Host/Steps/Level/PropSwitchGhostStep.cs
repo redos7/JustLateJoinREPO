@@ -258,6 +258,8 @@ namespace LateJoin.Host.Steps
             try
             {
                 if (!Net.IsHost || _info.Sender == null || _info.Sender.IsLocal) return;
+                var je = JoinTracker.Get(_info.Sender);
+                if (je != null && je.SceneLevel == JoinTracker.LevelSerial && je.VolumesReadyAt < 0f) je.VolumesReadyAt = Time.realtimeSinceStartup;
                 PropSwitchGhosts.Despawn(_info.Sender.ActorNumber, "its switch setup is done");
                 PropSwitchGhosts.Expire();
             }

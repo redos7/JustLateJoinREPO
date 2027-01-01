@@ -9,6 +9,7 @@ namespace LateJoin.Host.Barriers
     // R1: RestartScene (RunManager.cs:425-503) waits until every PlayerList avatar has outroDone, which only the
     // avatar's owner can set (OutroDoneRPC is OwnerOnly, PlayerAvatar.cs:1691-1697). A joiner still loading
     // never sends it. Mark pending avatars done right before vanilla's check; the body itself stays vanilla.
+    // The first call (restarting still false) only starts the outro: the moment to adopt loading players after a hand-over.
     [HarmonyPatch(typeof(RunManager), nameof(RunManager.RestartScene))]
     internal static class RestartSceneOutro
     {
@@ -18,7 +19,8 @@ namespace LateJoin.Host.Barriers
             try
             {
                 if (!__runOriginal || __instance == null || !Net.IsHost) return;
-                if (!__instance.restarting || __instance.restartingDone) return;
+                if (!__instance.restarting) { JoinTracker.Instance?.AdoptLoading(); return; }
+                if (__instance.restartingDone) return;
                 var gd = GameDirector.instance;
                 if (gd == null || !JoinTracker.AnyPending) return;
                 foreach (var a in gd.PlayerList)

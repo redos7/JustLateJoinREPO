@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+- Host: late joiners now see item batteries. On guns, melee weapons, staffs, carts and vehicles the battery bar was
+  invisible for anyone who joined during the level.
+- Host: the arena race no longer hangs when someone is still loading as it starts. A player who arrives after the
+  vehicles were handed out is left out of the race and spectates it; before, the race could wait for them or pick them
+  as the winner, and nobody could leave the arena.
+- Host: a joiner whose game freezes or crawls while it builds the level, and that a later joiner waits for, is now kicked
+  after about 2 minutes (was 1 minute). Slow machines did finish after more than a minute. If nobody waits for it, it is
+  still only kicked once it times out.
+- Host: a joiner whose game runs but never finishes building the level gets a push after 12-16 s, so it may get in
+  instead of waiting for the timeout (`Vanilla.LoadingWatchdog`). The join log now says how far its rooms got.
+- Host: the first press on a mine that was already armed, or on a ladder that was already switched, is no longer lost
+  for a late joiner.
+- With SharePermissions' host hand-over:
+  - the whole lobby no longer hangs on the black screen when someone was still loading at that moment;
+  - a server-list lobby you joined through Steam and took over is listed in the lobby menu too, not only during a run;
+  - late joining follows the lobby owner's "who can join" rule, not the one in the stand-in host's own config;
+  - lobbies you took over count in the server record that `AvoidBadServers` uses.
+- The status plate and `Spawn.HoldSpawnPosition` work with `Client.Fixes` turned off.
+- The readme lists all settings, and says what the join record file contains.
+
 ## 1.2.6
 - Host: a server-list lobby stays in the server list after you take it over. Before, if you had joined it through a
   Steam invite and then became host (the old host left), the join gate treated it as a private lobby and hid it from

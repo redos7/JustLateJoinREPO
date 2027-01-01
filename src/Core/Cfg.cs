@@ -119,7 +119,7 @@ namespace LateJoin.Core
             KickBlockingJoiner = c.Bind("Join", "KickBlockingJoiner", true,
                 "Host: kick a joiner that never reported its level modules while it alone holds other players' level setup (fog, colour grading and music), or once it timed out without building the level (it keeps the game closed and would stall the next level).");
             BlockingGraceSeconds = c.Bind("Join", "BlockingGraceSeconds", 8f,
-                "Host: seconds a joiner may hold the other players' level setup on its own before KickBlockingJoiner removes it (at most 12). A joiner whose scene never came up in this level is kicked 40-45 s into it (the others play without fog and music until then); one that is still building the level is kicked only after it timed out.");
+                "Host: seconds a joiner may hold the other players' level setup on its own before KickBlockingJoiner removes it (at most 12). A joiner whose scene never came up in this level is kicked 40-45 s into it (the others play without fog and music until then); one that is still building the level is kicked only after it timed out, or after 2 minutes if its game is frozen or crawling while a later joiner waits for it.");
             EarlyStartRelease = c.Bind("Join", "EarlyStartRelease", true,
                 "Host: when only a loading joiner's avatar keeps everyone on the level-start loading screen, mark its loading as done after a few seconds (vanilla offers 'Press Back to exit' 15 s in). Off = only after the joiner timed out.");
 
@@ -180,7 +180,7 @@ namespace LateJoin.Core
             HotbarGuard = c.Bind("Vanilla", "HotbarGuard", true,
                 "Host: watch the hotbar of a joiner without the mod in the level they joined into. A late join can skip registering their hotbar slots; then an item put into a slot disappears until the next level. Their hotbar works normally until the host has proof it is broken (they try to store a second item in a slot that already holds one): then the host gives the hidden items back and answers no more hotbar requests from them in that level. Off = vanilla behaviour.");
             LoadingWatchdog = c.Bind("Vanilla", "LoadingWatchdog", true,
-                "Host: re-send the other players' 'loading done' messages (at most twice) to a joiner whose loading screen seems stuck.");
+                "Host: re-send the other players' 'loading done' messages (at most twice) to a joiner whose loading screen seems stuck. Also, when a joiner is still building the level 12-16 s after the host sent it all rooms, tell its game to stop waiting for missing ones (it may then get in with an unfinished room).");
             GhostRepair = c.Bind("Vanilla", "GhostRepair", true,
                 "Host: when a player's game still uses an object that is already gone for everyone else (a leftover copy), remove that copy on their side only.");
 
@@ -189,7 +189,7 @@ namespace LateJoin.Core
             LoadingStatus = c.Bind("Client", "LoadingStatus", true,
                 "This machine: show a status plate above the name tag of a player who is joining: how far they are, for how long, what they are doing, and their ping. STUCK (host only) = their load timed out. Once they are in: CONNECTED for a few seconds, or NO VOICE while their game is not in the voice chat. Their name and the plate show without looking at them until they are fully in. In Russian when the game is set to Russian.");
             IgnorePendingInArenaAndTruck = c.Bind("Advanced", "IgnorePendingInArenaAndTruck", true,
-                "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out.");
+                "Host: arena game over, crown and race winner, and truck departure ignore late joiners who are still loading or timed out. In the arena race, a player who arrives after the vehicles were handed out is left out and spectates.");
             QuietLateRpcs = c.Bind("Debug", "QuietLateRpcs", true,
                 "Host: do not log the game's 'this PhotonView does not exist' warning for messages about an object the host destroyed earlier in this level (players' games send them before the destroy reaches them). One summary line per level instead.");
             SpeechSynthGuard = c.Bind("Debug", "SpeechSynthGuard", true,

@@ -10,6 +10,8 @@
     <BepInExPluginGuid>redos.justlatejoin</BepInExPluginGuid>
     <BepInExPluginName>JustLateJoin</BepInExPluginName>
     <NoWarn>$(NoWarn);Harmony003</NoWarn>
+    <!-- The DLL stores the path of its PDB: keep the build machine's user name and folders out of the published file. -->
+    <PathMap>$(MSBuildProjectDirectory)=/_/JustLateJoin</PathMap>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;package\**;docs\**</DefaultItemExcludes>
     <!-- Compile against the game actually installed (it updates more often than the GameLibs package). -->
     <GameManaged Condition="'$(GameManaged)' == ''">D:\SteamLibrary\steamapps\common\REPO\REPO_Data\Managed</GameManaged>

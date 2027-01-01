@@ -28,6 +28,7 @@ namespace LateJoin.Host.Steps
             if (e.SkipModuleReplay)
             {
                 Log.Debug($"modules for {e.Name}: received live, not replayed");
+                e.ModulesDoneAt = Time.realtimeSinceStartup;
                 yield break;
             }
             var lg = LevelGenerator.Instance;
@@ -54,8 +55,11 @@ namespace LateJoin.Host.Steps
             if (modules.Count != lg.ModulesSpawnedTarget)
                 Log.Warn($"modules for {e.Name}: {modules.Count} set up on the host but ModulesSpawnedTarget is {lg.ModulesSpawnedTarget}");
 
+            e.ModulesTarget = lg.ModulesSpawnedTarget;
+
             // #2/#7: a module whose live connection RPC went out after the joiner entered is already in its queue.
             int live = modules.RemoveAll(x => LevelStepState.ModuleSentLive(x.view.ViewID, level, e));
+            e.ModulesLive = live;
             if (live > 0) Log.Debug($"modules for {e.Name}: {live} received live, {modules.Count} to replay");
 
             foreach (var (module, view) in modules)
@@ -79,9 +83,12 @@ namespace LateJoin.Host.Steps
                         sent = Net.Rpc(view, "ModuleConnectionSetRPC", e.Player,
                             module.ConnectingTop, module.ConnectingBottom, module.ConnectingRight, module.ConnectingLeft, module.First);
                     }
-                    if (sent) LevelStepState.MarkModulesReplayed(e.Actor, level);
+                    if (!sent) { e.ModulesFailed++; return; }
+                    e.ModulesSent++;
+                    LevelStepState.MarkModulesReplayed(e.Actor, level);
                 };
             }
+            e.ModulesDoneAt = Time.realtimeSinceStartup;
         }
     }
 

@@ -41,18 +41,22 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - `MaxLoadingJoiners`: how many players may be loading in at once (0 = no limit, the default).
 - `SoftClose`: when the game closes only because a joiner is loading or every extraction is done, it first leaves the server list and locks the Steam lobby, and keeps the room open for up to 15 s for anyone the Steam lobby already let in. They get in instead of a "game closed" popup.
 - `ReopenDelaySeconds`: how long to wait after a level is up before it becomes joinable.
+- `AvoidBadServers`: when you create a public lobby and Photon puts it on a game server where joining players kept losing their connection in your earlier lobbies, ask for another one (up to 5 times; the voice chat server up to 3 times). It needs `JoinRecordFile`.
+- `AvoidServers`: Photon servers to refuse whatever their record, as address prefixes separated by commas (for example `80.240.97`). Empty by default.
+- `EarlyStartRelease`: when only a loading joiner keeps everyone on the level-start loading screen, let the others start after a few seconds.
 - `LockToggleKey`: a key that locks or unlocks late joining for the current run. The default `None` means no key.
 
 **Spawn** (host)
 - `SpawnLocation`: `Truck` (the default) or `NearHost`.
+- `RejoinKeepsDeath`: a player who died in this level and rejoins it stays dead until the next one. Off = they come back alive.
 - `HoldSpawnPosition`: keep the avatar of a player who is still loading at their spawn point instead of letting it jump back and forth. Also works on a machine that is not the host.
 
 **Advanced** (host)
 - `RpcsPerFrame`: how many catch-up messages are sent per frame. Lower it if the host hitches when someone joins.
 - `InSceneTimeoutSeconds`, `GeneratedTimeoutSeconds`, `JoinedTimeoutSeconds`: how long a joiner may take at each stage of loading. 0 means no timeout.
 - `TimeoutAction`: `Exclude` stops waiting for a stuck joiner and lets everyone else carry on. `Kick` also kicks them.
-- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a joiner that keeps every other player's level setup from finishing. One whose game never came up in the new level is kicked 40-45 seconds into it (until then the others play without fog and music); one that is still loading, just slowly, is only kicked after it times out.
-- `IgnorePendingInArenaAndTruck` (in Advanced): the arena result and the truck's departure don't wait for late joiners who are still loading or timed out.
+- `KickBlockingJoiner`, `BlockingGraceSeconds` (in Join): kick a joiner that keeps every other player's level setup from finishing. One whose game never came up in the new level is kicked 40-45 seconds into it (until then the others play without fog and music); one that is still building the level is only kicked after it times out, or after about two minutes if its game is frozen or crawling and a later joiner waits for it.
+- `IgnorePendingInArenaAndTruck` (in Advanced): the arena result and the truck's departure don't wait for late joiners who are still loading or timed out. In the arena race, a player who arrives after the vehicles were handed out is left out and spectates.
 
 **Vanilla** (host; catch-up for joiners who do NOT have the mod)
 - `HoldLoadingScreen`, `HoldMaxSeconds`: keep a vanilla joiner's loading screen up (10 s by default, capped so it always ends before the game's own "stuck in loading" prompt) while the catch-up below runs out of sight.
@@ -74,7 +78,9 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
   | `GrabUpgrades` | Grab upgrades for rejoiners |
   | `TumbleRefresh` | Tumble sound |
   | `EnemyTargetCache` | Enemy tracking |
-  | `LoadingWatchdog` | Re-releasing a stuck loading screen |
+  | `VoiceMixerRepair` | Hearing players who joined earlier in the same level |
+  | `HotbarGuard` | Items that vanish into a hotbar that never registered |
+  | `LoadingWatchdog` | Re-releasing a stuck loading screen or a stuck level build |
   | `GhostRepair` | Removing a leftover object a player still has after it is gone for everyone else |
 
 **Client**
@@ -85,6 +91,9 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - `VerboseLogging`: log every catch-up message.
 - `QuietLateRpcs`: hide the game's "PhotonView does not exist" warning for objects the host already destroyed in this level (one summary line per level instead).
 - `SpeechSynthGuard`: stop the text-to-speech "index + length > size" error, a bug in the game's speech library (this machine only).
+- `JoinDiagnostics`: log what each joiner does and how far they are, and warn about a broken room (host).
+- `JoinRecordFile`: also keep those lines in `BepInEx/JustLateJoin/joins-YYYYMMDD.log` on your own machine for 7 days. They contain the joiners' names and Steam IDs, there and in `BepInEx/LogOutput.log`, so think before you post either file.
+- `DropStreakNotice`: show a notice when new players keep losing their connection while joining; recreating the lobby usually helps (host).
 
 ## Works with
 
@@ -113,4 +122,4 @@ File: `BepInEx/config/redos.justlatejoin.cfg`
 - A few short cosmetic animations (grab beams, talking) show only once those players next use them.
 - Joining in the middle of a cosmetic-box extraction means that joiner does not get that box's token. The game would otherwise kick them at the results screen.
 - If the host uses modded items or levels (REPOLib content), joiners need the same content mods, exactly as when joining in the lobby.
-- If the host leaves, the session ends for everyone, as in vanilla.
+- If the host leaves, the session ends for everyone, as in vanilla (unless a mod such as SharePermissions hands the host role over).

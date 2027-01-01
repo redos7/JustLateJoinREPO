@@ -62,7 +62,8 @@ namespace LateJoin.Shared
 
         internal static void OnEntered(Player p)
         {
-            if (p == null || p.IsLocal || Cfg.ClientFixes == null || !Cfg.ClientFixes.Value) return;
+            // Not gated on Client.Fixes: the plate and the spawn hold have their own switches.
+            if (p == null || p.IsLocal) return;
             Entered[p.ActorNumber] = Time.realtimeSinceStartup;
         }
 

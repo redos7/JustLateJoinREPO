@@ -37,10 +37,30 @@ namespace LateJoin.Host.Steps
             foreach (var b in WorldSync.All<ItemBattery>())
             {
                 if (b == null) continue;
-                yield return () => Net.Rpc(b, "BatteryFullPercentChangeRPC", e.Player, b.batteryLifeInt, false, b.batteryLife, false);
+                yield return () =>
+                {
+                    if (b == null) return;
+                    SendColours(b, e); // first: it also sets the joiner's level to 100, which the next send corrects
+                    Net.Rpc(b, "BatteryFullPercentChangeRPC", e.Player, b.batteryLifeInt, false, b.batteryLife, false);
+                };
                 // Only a bool assignment on the receiver; the prefab default is unknown, so always send it.
                 yield return () => Net.Rpc(b, "BatteryToggleRPC", e.Player, b.batteryActive);
             }
+        }
+
+        // The bar and border colours are set only by ItemBattery.SetBatteryLife, reached only through PunManager.SetItemNameLOGIC
+        // (SetItemNameRPC and AddingItemRPC: All, unbuffered, sent once from the host's ItemAttributes.LateStart). A late joiner
+        // keeps the prefab's (0,0,0,0) on everything but drones and orbs: an invisible battery. The name is empty on purpose: with the real one the joiner's
+        // SetItemNameLOGIC also equips an item whose hash is in its own stored inventory spots, which could pull it out of
+        // someone's hands. No spot ever holds the hash of "" (PlayerInventoryUpdate stores -1 for it). A joiner that was already
+        // in the scene when the host named the items has the real name, and this replaces it. That changes nothing on a client:
+        // everything that reads instanceName there ends in a master-only check. Only a host uses it, and a hand-over
+        // (SharePermissions) reloads the level, which names every item again.
+        private static void SendColours(ItemBattery b, JoinEntry e)
+        {
+            var ia = b.GetComponent<ItemAttributes>();
+            if (ia == null || ia.colorPreset == null || b.photonView == null || b.photonView.ViewID == 0) return;
+            Net.Rpc(PunManager.instance, "SetItemNameRPC", e.Player, "", b.photonView.ViewID);
         }
     }
 

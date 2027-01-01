@@ -75,7 +75,8 @@ namespace LateJoin.Core
         private static int _cacheLevel;      // key 9 = false: removed by the per-level wipe (LevelCacheWipe)
         private static int _cachePersistent; // key 9 = true: survives every wipe (Voice, persistent views' buffered RPCs)
         private static int _cacheUnkeyed;    // no key 9 (custom events): the {9:false} wipe filter does not match them either
-        private static int _cacheGlobal;     // AddToRoomCacheGlobal: stays after the host leaves
+        private static int _cacheGlobalLevel; // AddToRoomCacheGlobal with key 9 = false (room objects, scene destroys): the wipe's filter matches these too
+        private static int _cacheGlobal;     // other AddToRoomCacheGlobal: stays, also after the host leaves
         private static int _cacheRemoves;
         private static readonly Dictionary<byte, int> PersistentByCode = new Dictionary<byte, int>();
 
@@ -155,7 +156,7 @@ namespace LateJoin.Core
         {
             Records.Clear();
             PersistentByCode.Clear();
-            _cacheLevel = _cachePersistent = _cacheUnkeyed = _cacheGlobal = _cacheRemoves = 0;
+            _cacheLevel = _cachePersistent = _cacheUnkeyed = _cacheGlobalLevel = _cacheGlobal = _cacheRemoves = 0;
             if (On && _roomDrops > 0) Log.Info($"join record room summary: {_roomEnters} enters, {_roomDrops} lost the connection while joining");
             ServerHistory.Flush();
             _streak = 0;
@@ -277,8 +278,9 @@ namespace LateJoin.Core
             {
                 try
                 {
-                    _key = Key();
-                    if (_key == null || !PhotonNetwork.IsMasterClient || Cfg.JoinRecordFile == null || !Cfg.JoinRecordFile.Value) { _key = null; return; }
+                    _key = Cfg.JoinRecordFile != null && Cfg.JoinRecordFile.Value ? Key() : null;
+                    // Kept when someone else hosts: a hand-over mod can make us the host later, and Current() counts only while we are.
+                    if (_key == null || !PhotonNetwork.IsMasterClient) return;
                     Load();
                     if (!_stats.TryGetValue(_key, out var s) || s.Drops < MinDrops || s.Drops < MinRate * s.Enters || !On) return;
                     Log.Warn($"this lobby is on Photon server {_key}.x, where {s.Drops} of {s.Enters} joining players lost their connection in your earlier lobbies. "
@@ -416,7 +418,7 @@ namespace LateJoin.Core
         private static void OnNewLevel()
         {
             // The host's per-level wipe (LevelCacheWipe, filter {9:false}) removed these from the room cache.
-            if (Net.IsHost) _cacheLevel = 0;
+            if (Net.IsHost) _cacheLevel = _cacheGlobalLevel = 0;
         }
 
         /// <summary>From the TallyRoomCache postfix (host sends only).</summary>
@@ -424,10 +426,15 @@ namespace LateJoin.Core
         {
             if (!Net.IsHost) return;
             if (caching == EventCaching.RemoveFromRoomCache) { _cacheRemoves++; return; }
-            // Global entries are not touched by the per-level {9:false} wipe (nor by the host leaving): their own bucket only.
-            if (caching == EventCaching.AddToRoomCacheGlobal) { _cacheGlobal++; return; }
             object persist = null;
             if (content is ExitGames.Client.Photon.Hashtable h && h.ContainsKey((byte)9)) persist = h[(byte)9];
+            if (caching == EventCaching.AddToRoomCacheGlobal)
+            {
+                // The wipe's {9:false} filter names no sender, so it also removes the room's own (global) entries.
+                if (persist is bool keep && !keep) _cacheGlobalLevel++;
+                else _cacheGlobal++;
+                return;
+            }
             if (persist is bool b)
             {
                 if (b)
@@ -577,7 +584,7 @@ namespace LateJoin.Core
             try
             {
                 if (e.Phase < JoinPhase.InScene) return "scene not up yet";
-                if (e.ModulesReadyLevel != JoinTracker.LevelSerial) return "still building the level";
+                if (e.ModulesReadyLevel != JoinTracker.LevelSerial) return "still building the level; " + BuildState(e);
                 var gd = GameDirector.instance;
                 var lg = LevelGenerator.Instance;
                 var lvl = lg != null ? lg.Level : null;
@@ -602,6 +609,21 @@ namespace LateJoin.Core
                     : $"may still wait for: {string.Join(", ", missing)}";
             }
             catch (Exception ex) { return "flags unavailable: " + ex.GetBaseException().Message; }
+        }
+
+        /// <summary>
+        /// How far the module replay got and whether the joiner answers: VolumesStep (W3) goes out after the modules on the same
+        /// ordered channel, so its answer shows that they handled the replay. A hint only: "sent" means handed to PUN.
+        /// </summary>
+        private static string BuildState(JoinEntry e)
+        {
+            string modules = e.SkipModuleReplay ? "modules received live"
+                : e.ModulesTarget < 0 ? "module replay not run yet"
+                : $"modules sent {e.ModulesSent}{(e.ModulesLive > 0 ? $" + {e.ModulesLive} live" : "")} of {e.ModulesTarget}{(e.ModulesFailed > 0 ? $", {e.ModulesFailed} FAILED" : "")}";
+            string answer = e.VolumesReadyAt >= 0f ? $"; switch setup answered {e.VolumesReadyAt - e.EnteredAt:0.0}s after entry (they handle our messages)"
+                : e.Spent($"W3:{JoinTracker.LevelSerial}") ? "; switch setup not answered (their game may not be handling our messages)" : "";
+            string release = e.BuildRelease == 0 ? "" : $"; build release stage {e.BuildRelease} sent {Time.realtimeSinceStartup - e.BuildReleaseAt:0}s ago";
+            return modules + answer + release;
         }
 
         /// <summary>Short cause for a joiner who left before finishing, for the leave line.</summary>
@@ -642,7 +664,8 @@ namespace LateJoin.Core
                 sb.Append(r.SpawnedAt >= 0f ? $", scene up at {r.SpawnedAt:0.0}s" : ", scene never up");
                 string phases = Phases(r);
                 if (phases.Length > 0) sb.Append(", " + phases);
-                if (e != null) sb.Append($"; still pending: {JoinTracker.Describe(e)}; verdict: {LoadingVerdict(r, e, inRoom, silent)}");
+                if (e != null) sb.Append($"; still pending: {JoinTracker.Describe(e)}; verdict: {LoadingVerdict(r, e, inRoom, silent)}"
+                                          + (e.Phase == JoinPhase.InScene && e.ModulesReadyLevel != JoinTracker.LevelSerial ? "; " + BuildState(e) : ""));
                 if (r.Kick != null) sb.Append($"; kicked: {r.Kick}");
                 sb.Append($"; host in the {Scene()}, gate {Host.Gate.GateController.Describe()}, room {room?.PlayerCount}/{room?.MaxPlayers}, room age {RoomAgeMinutes():0}min, cache {Tally()}");
                 string line = sb.ToString();
@@ -774,7 +797,7 @@ namespace LateJoin.Core
         private static string Tally()
         {
             string top = PersistentByCode.Count == 0 ? "" : " [" + string.Join(",", PersistentByCode.OrderByDescending(kv => kv.Value).Take(3).Select(kv => $"{kv.Key}x{kv.Value}")) + "]";
-            return $"level {_cacheLevel}, persistent {_cachePersistent}{top}, unkeyed {_cacheUnkeyed}, global {_cacheGlobal}, removes {_cacheRemoves}";
+            return $"level {_cacheLevel}, persistent {_cachePersistent}{top}, unkeyed {_cacheUnkeyed}, global {_cacheGlobalLevel} sent this level + {_cacheGlobal} lasting, removes {_cacheRemoves}";
         }
 
         /// <summary>Serialized size of the room's and every player's custom properties (a room-scoped build-up shows here).</summary>

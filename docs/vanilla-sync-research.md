@@ -256,7 +256,9 @@ Not possible from the host: releasing a joiner whose **own** avatar never comple
 
 **Method D (optional, medium): hold the host at its own barrier** so nobody diverges: in `ReadyRelaxers.LevelPlayersReady` add `LevelGenerator __instance`; for the ModulesReady list only, when another non-blocker client is waiting, return vanilla false for up to ~8–10 s; then kick blockers, keep false until their `OnPlayerLeftRoom`, with a 5 s cap after the kick. Do not depend on JoinTracker timeouts here (they pause while `AwaitingHostGenerated`).
 
-**Rejected**: kicking at `ChangeLevel` (removes recoverable slow joiners), forcing `ModuleAmountRPC(0)` (joiner continues with missing walls and wrong navmesh), any GenerateDone tricks.
+**Rejected**: kicking at `ChangeLevel` (removes recoverable slow joiners), forcing `ModuleAmountRPC(0)` early (joiner continues with missing walls and wrong navmesh), any GenerateDone tricks.
+
+**Later change**: `ModuleAmountRPC(0)` is now sent as a last resort, 16 s after the module replay finished (`JoinTracker.ReleaseStuckBuild`). The objection holds only when the 0 overtakes connection RPCs, and it cannot: one sender's reliable RPCs are handled in order. So a slow joiner has run every connection by then and nothing changes for it. Only a joiner that really lost one enters with that room unfinished, instead of waiting until it leaves or is kicked.
 
 ---
 

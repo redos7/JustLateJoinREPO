@@ -50,11 +50,11 @@ Game paths are `acs/<Type>.cs:<line>`. When a reason gives only a line number, i
 | PunManager.SemiAffectExplodingTriggerRPC (:144) | (5) transient | Explosion. The record is also removed from the buffered snapshot (:132-134). |
 | PunManager.SemiAffectExplodingSnapshotRPC (:176) | (1) room cache | AllBuffered after RemoveBufferedRPCs (:170-171), so this level's latest snapshot is cached. The receiver re-applies every 0.5 s (:194-205). |
 | PunManager.CrownPlayerRPC (:322) | (1) room cache | AllBuffered (:312). Re-sent every level at generation end (LevelGenerator.cs:617), after the S0b wipe. |
-| PunManager.SetItemNameRPC (:331) | (3) mod | instanceName is used only on master paths (StatsManager.PlayerInventoryUpdate :682, ItemBattery :279). The client-visible effects (battery, equip) are covered by ItemSteps.cs:27-43 and Host/Steps/Players/EquippedItemsStep.cs. |
+| PunManager.SetItemNameRPC (:331) | (3) mod | instanceName is used only on master paths (StatsManager.PlayerInventoryUpdate :682, ItemBattery :279). The client-visible effects are covered by World.Batteries (Host/Steps/World/ItemSteps.cs: the level, and the bar colours, which only this RPC and AddingItemRPC set, so this one is sent with an empty name) and Host/Steps/Players/EquippedItemsStep.cs. |
 | PunManager.SyncHaul (:400) | (3) mod | RoundSteps.cs:162-164. The host also re-sends it periodically, but only when the value changed (PerSecond(5f), :390-396). |
 | PunManager.UpdateShoppingCostRPC (:409) | (5) transient | Never sent in this build. |
 | PunManager.UpdateShoppingListRPC (:418) | (3) mod | Host/Steps/World/ShopTruckSteps.cs:59. |
-| PunManager.AddingItemRPC (:648) | (3) mod | The item and itemStatBattery dictionaries go through Host/Steps/Level/StatsStep.cs (E1). The SetItemName part is as above. |
+| PunManager.AddingItemRPC (:648) | (3) mod | The item and itemStatBattery dictionaries go through Host/Steps/Level/StatsStep.cs (E1). The SetItemName part (battery colours included) is as above. |
 | PunManager.UpdateStatRPC (:669) | (3) mod | StatsStep.cs (full dictionaryOfDictionaries). |
 | PunManager.SetRunStatRPC (:695) | (3) mod | runStats is in dictionaryOfDictionaries (StatsManager.cs:222). Sent by StatsStep.cs. |
 | PunManager.UpgradeItemBatteryRPC (:714) | (3) mod | itemBatteryUpgrades (StatsManager.cs:226). Sent by StatsStep.cs. |

@@ -150,6 +150,9 @@ namespace LateJoin.Host.Steps
         // DistributeUpgrade, so a stale maximum would take them off the gap. Refresh the same dictionary in place: the
         // held iterator has not run yet and reads it on its first MoveNext, so the share is current team max - live level,
         // and nothing is applied twice. On any failure the original snapshot stays.
+        // Known and accepted: a Stamina or Speed upgrade a teammate uses before the joiner's own LateStart read (its Generated
+        // + 0.2 s) still counts twice on the joiner until the next level (+10 stamina or +1 sprint; the stored level is right).
+        // Keeping the joiner out of DistributeUpgrade instead could cost a rejoiner at the team maximum that level for good.
         private static void RefreshTeamSnapshot(string steamID, Dictionary<string, int> teamSnapshot, Player owner)
         {
             if (teamSnapshot == null || string.IsNullOrEmpty(steamID)) return;

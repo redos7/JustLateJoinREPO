@@ -28,7 +28,6 @@ namespace LateJoin.Core
         internal static bool RepoLib;
         internal static bool RepoAdminMenu;
 
-        private static Type _spModConfig;
         private static PropertyInfo _spWhoProp;
         private static FieldInfo _spWhoField;
 
@@ -47,11 +46,15 @@ namespace LateJoin.Core
             RepoAdminMenu = infos.ContainsKey("proferabg.REPO.RepoAdminMenu");
             if (SharePermissions)
             {
-                _spModConfig = AccessTools.TypeByName("SharePermissions.Core.ModConfig");
-                // Plain reflection (AccessTools logs a warning on every miss); WhoCanJoin is an auto-property today.
+                // Plain reflection (AccessTools logs a warning on every miss).
                 const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-                _spWhoProp = _spModConfig?.GetProperty("WhoCanJoin", flags);
-                if (_spWhoProp == null) _spWhoField = _spModConfig?.GetField("WhoCanJoin", flags);
+                var sp = infos["RED.SharePermissions"].Instance?.GetType().Assembly;
+                // The rule in force: after a hand-over the lobby keeps its first owner's rule, which SharePermissions reads
+                // from LobbyRules (this host's own config otherwise). Versions without it only have the config entry.
+                _spWhoProp = sp?.GetType("SharePermissions.Core.LobbyRules")?.GetProperty("WhoCanJoin", flags);
+                var config = _spWhoProp == null ? sp?.GetType("SharePermissions.Core.ModConfig") : null;
+                if (_spWhoProp == null) _spWhoProp = config?.GetProperty("WhoCanJoin", flags);
+                if (_spWhoProp == null) _spWhoField = config?.GetField("WhoCanJoin", flags);
             }
         }
 

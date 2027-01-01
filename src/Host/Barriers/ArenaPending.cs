@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using LateJoin.Core;
+using LateJoin.Host.Steps;
 
 namespace LateJoin.Host.Barriers
 {
@@ -51,11 +52,73 @@ namespace LateJoin.Host.Barriers
         private static void Finalizer(List<PlayerAvatar> __state) => Pending.Restore(__state, "arena alive");
     }
 
-    // ArenaRace.PlayerAliveCheck (acs/ArenaRace.cs:871-942, host, RaceActive): playersAlive == 1 picks the first
-    // non-disabled avatar as winner, playersAlive <= 0 -> EveryoneLoser. A pending avatar does get a vehicle
-    // (SpawnVehiclesForPlayers, ForceGrabVehicles seat it on the host, acs/ArenaRace.cs:1251-1312) and can be killed by
-    // the host-driven PlayerDeath of VehicleDestroyedDeathCheck, but not by Hurt, so the race can still hang on it. The
-    // flip only skips it in this call's count and vehicle loop; the winner is the last player who can play.
+    // The race hands out vehicles once: ArenaRace.LateStart, 0.2 s after the host is Generated, one for everyone in
+    // PlayerList at that moment (SpawnVehiclesForPlayers, its only call). Vanilla never generates before every avatar is
+    // there; R2-R4 do, for a pending joiner carried over into the arena. An avatar that arrives after the hand-out has no
+    // vehicle and never gets one, and everything that seats or kills a racer goes through playerVehicleMap. Such an avatar
+    // is not in the race, pending or already Joined:
+    //  - StateWaitForPlayers compares the seated players with the live PlayerList count: it would wait forever.
+    //  - PlayerAliveCheck would count it alive and, last one left, crown it. The crown flies only to a winner in
+    //    playerVehicleMap, so there is no Winner state and no level change until that joiner leaves.
+    internal static class ArenaRaceLate
+    {
+        /// <summary>Host: the hand-out ran. AssignVehiclesRPC (RpcTarget.All) fills the host's map inside SpawnVehiclesForPlayers,
+        /// before lateStartDone is set, so from here on a missing entry is final. A wrecked vehicle keeps its entry.</summary>
+        internal static bool HandedOut(ArenaRace race) =>
+            race.lateStartDone && race.playerVehicleMap != null && race.playerVehicleMap.Count > 0;
+
+        /// <summary>
+        /// Lets a late arrival spectate instead of falling past the track: the host's PlayerDeath, as for a racer whose vehicle
+        /// is gone. Only once it is Joined (no entry left): its voice link is the only proof that it is in Main. Earlier,
+        /// DeathStart would replace its gameState Start, which alone closes the loading screen, and its disabled avatar would
+        /// never send the voice link (see RejoinDeathStep). The race result never depends on this.
+        /// </summary>
+        internal static void Spectate(PlayerAvatar a)
+        {
+            if (a.isLocal || a.deadSet || a.isDisabled || !a.spawned || JoinTracker.IsPending(a)) return;
+            if (!PlayerLinks.HeadLinked(a) || !PlayerLinks.TumbleLinked(a)) return;
+            Log.Info($"{a.photonView.Owner?.NickName} arrived after the race vehicles were handed out; they spectate this race");
+            a.PlayerDeath(-1);
+        }
+    }
+
+    // ArenaRace.StateWaitForPlayers (host, once per second): seated >= PlayerList count -> Countdown. Runs after vanilla's
+    // own check and only acts when everyone who has a vehicle sits in it and the rest have none.
+    [HarmonyPatch(typeof(ArenaRace), "StateWaitForPlayers")]
+    internal static class ArenaRaceStartIgnoresLate
+    {
+        [HarmonyPostfix]
+        private static void Postfix(ArenaRace __instance)
+        {
+            try
+            {
+                if (__instance == null || !Net.IsHost || !Pending.OutcomeRelaxers) return;
+                if (__instance.currentState != ArenaRace.States.WaitForPlayers || !ArenaRaceLate.HandedOut(__instance)) return;
+                var gd = GameDirector.instance;
+                if (gd == null || !SemiFunc.PerSecond(1f, __instance)) return; // the same tick as vanilla's check
+                int racers = 0;
+                bool late = false;
+                foreach (var a in gd.PlayerList)
+                {
+                    if (a == null) return;
+                    if (!__instance.playerVehicleMap.TryGetValue(a, out var v)) { late = true; continue; }
+                    if (v == null || v.seats == null || v.seats.Length == 0 || v.seats[0].seatedPlayer != a) return; // vanilla still waits for this one
+                    racers++;
+                }
+                if (!late || racers == 0) return;
+                // PlayerAliveCheck crowns the last one alive only when numberOfPlayers > 1: a lone racer keeps the solo race.
+                __instance.numberOfPlayers = racers;
+                Pending.Note("Arena race start");
+                __instance.StateSet(ArenaRace.States.Countdown);
+            }
+            catch (Exception e) { Log.Warn("arena race start relax failed: " + e.GetBaseException().Message); }
+        }
+    }
+
+    // ArenaRace.PlayerAliveCheck (host, RaceActive, once per second): playersAlive == 1 picks the first non-disabled avatar
+    // as winner, playersAlive <= 0 -> EveryoneLoser. Left out of this call's count: avatars without a vehicle (ArenaRaceLate),
+    // always; and, only when it changes the outcome, a pending joiner that has one. That one is seated by the host and can be
+    // killed by the host-driven PlayerDeath of VehicleDestroyedDeathCheck, but not by Hurt, so the race can still hang on it.
     [HarmonyPatch(typeof(ArenaRace), "PlayerAliveCheck")]
     internal static class ArenaRaceAliveIgnoresPending
     {
@@ -65,12 +128,33 @@ namespace LateJoin.Host.Barriers
             __state = null;
             try
             {
-                if (!__runOriginal || __instance == null || !Net.IsHost || !JoinTracker.AnyPending || !Pending.OutcomeRelaxers) return;
+                // No AnyPending here: a late arrival without a vehicle blocks the race after it has Joined, too.
+                if (!__runOriginal || __instance == null || !Net.IsHost || !Pending.OutcomeRelaxers) return;
                 if (__instance.crownChasing || __instance.crownExploded || !SemiFunc.RunIsArena()) return;
                 var gd = GameDirector.instance;
-                if (gd == null) return;
-                var flip = Pending.AliveFlip(gd.PlayerList, lastAlive: __instance.numberOfPlayers > 1, soloIfExcluded: true);
+                if (gd == null || !SemiFunc.PerSecond(1f, __instance)) return; // vanilla's own gate; the same answer all frame
+
+                List<PlayerAvatar> flip = null;
+                var racers = gd.PlayerList;
+                if (ArenaRaceLate.HandedOut(__instance))
+                {
+                    racers = new List<PlayerAvatar>(gd.PlayerList.Count);
+                    foreach (var a in gd.PlayerList)
+                    {
+                        if (a == null) return;
+                        if (__instance.playerVehicleMap.ContainsKey(a)) racers.Add(a);
+                        else if (!a.isDisabled) (flip ??= new List<PlayerAvatar>()).Add(a);
+                    }
+                }
+                var pending = Pending.AliveFlip(racers, lastAlive: __instance.numberOfPlayers > 1, soloIfExcluded: true);
+                if (pending != null)
+                {
+                    if (flip == null) flip = pending;
+                    else flip.AddRange(pending);
+                }
                 if (flip == null) return;
+                foreach (var a in flip)
+                    if (!racers.Contains(a)) ArenaRaceLate.Spectate(a);
                 __state = flip;
                 Pending.Disable(flip);
                 Pending.Note("Arena race alive check");

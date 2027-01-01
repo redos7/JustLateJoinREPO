@@ -10,7 +10,8 @@ namespace LateJoin.Host.Gate
     /// <summary>
     /// Host: decides whether the run is joinable (G1) and applies it to the Photon room, its visibility and
     /// the Steam lobby, only when the decision changes (G3). The lobby menu is vanilla's (and SharePermissions')
-    /// business: there the controller forgets its state and only publishes its passive server-list tag (audit [1]).
+    /// business: there the controller forgets its state and only publishes its passive server-list tag (audit [1]) and marks
+    /// a server-list lobby this player took over as public for the game (connectRandom).
     /// </summary>
     public sealed class GateController : MonoBehaviour
     {
@@ -171,6 +172,17 @@ namespace LateJoin.Host.Gate
                 _locked = false;
                 if (PhotonNetwork.CurrentRoom == null) _taggedRoom = null;
                 return;
+            }
+            // A server-list room taken over by a player who came in through Steam: vanilla's lobby-menu code (LobbyMenuOpen,
+            // RunManagerPUN.Start) reads only connectRandom and would leave the room unlisted and its Steam lobby friends-only.
+            // Not while SharePermissions restricts who can join: that code would then list the room and make the Steam lobby
+            // public until SharePermissions' next tick hides them again.
+            // Every way into another game sets the flag again first, and a client in a room never reads it.
+            var gm = GameManager.instance;
+            if (gm != null && !gm.connectRandom && Advertised() && (Compat.SharePermissionsWhoCanJoin() ?? "Everyone") == "Everyone")
+            {
+                gm.SetConnectRandom(true);
+                Log.Info("join gate: took over a server-list lobby; the game treats it as public from now on");
             }
             // Audit [1]: tag every advertised, listed room, the lobby menu included: a server list fetched there (or
             // a join just after ButtonStart closed it) must already know this host retries, gate state or not.
@@ -425,8 +437,8 @@ namespace LateJoin.Host.Gate
         /// Public/server-list or matchmaking game (G5/G8). Mirrors vanilla's own branch (LobbyMenuOpen, RunManagerPUN.Start);
         /// never SteamLobbyManager.privateLobby, which LockLobby forces to true.
         /// connectRandom only says how this game entered the room: a player who joined a server-list room through a Steam
-        /// invite has it false (SteamLobbyManager.JoinSteamLobby) and keeps it false after becoming host, so the room is
-        /// also advertised when it carries the server-list name. Vanilla sets "server_name" only on rooms it creates for
+        /// invite has it false (SteamLobbyManager.JoinSteamLobby) and becomes host with it false (Tick corrects that), so the
+        /// room is also advertised when it carries the server-list name. Vanilla sets "server_name" only on rooms it creates for
         /// the server list (NetworkConnect.OnConnectedToMaster); private Steam rooms never have it.
         /// </summary>
         internal static bool Advertised()
