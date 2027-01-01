@@ -1,7 +1,7 @@
 # Late-join sync coverage: state outside RPCs
 
 Categories: (1) room cache / server-held state (cached 202, room and player properties, Steam lobby data), (2) serialization, (3) mod catch-up step, (4) self-healing, (5) transient, (6) GAP.
-File references: `acs/` = game decompile, `pun/` = PUN decompile (`pun/Photon.Pun/`), `voice/` = `C:/Users/redwa/Documents/Projects/REPOLobbyService/tmp-decomp/PhotonVoice*.decompiled.cs`, `src/` = mod source.
+File references: `acs/` = game decompile, `pun/` = PUN decompile (`pun/Photon.Pun/`), `voice/` = Photon Voice decompile (`PhotonVoice*.decompiled.cs`), `src/` = mod source.
 
 **Counts (49 rows, 2 empty serializers not counted):** room cache 11, serialization 16, mod 4, self-healing 4, transient 8, GAP 1.
 
